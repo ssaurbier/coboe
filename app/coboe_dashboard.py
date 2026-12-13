@@ -104,8 +104,9 @@ def css(**kw) -> str:
 CSS = """
 @import url('https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@400;600&family=Open+Sans:wght@400;600;700&family=Inter:wght@400;600&display=swap');
 
-#MainMenu, header[data-testid="st-header"], div[data-testid="stDecoration"],
-footer, #stStatusWidget, .stDeployButton, [data-testid="stToolbar"] {
+#MainMenu, header[data-testid="st-header"], header[data-testid="stHeader"],
+div[data-testid="stDecoration"], footer, #stStatusWidget, .stDeployButton,
+[data-testid="stToolbar"], [data-testid="stAppDeployButton"] {
     display: none !important;
 }
 .stApp { background: #fff; }
@@ -114,6 +115,11 @@ footer, #stStatusWidget, .stDeployButton, [data-testid="stToolbar"] {
     padding: 0 1.5rem 2rem !important;
 }
 div[data-testid="stVerticalBlock"] { gap: 0.35rem; }
+/* the first markdown element is the <style> injection — zero height, but the
+   flex gap above the brand bar would leave a 6px sliver. collapse it. */
+div[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > style) {
+    display: none;
+}
 
 /* ── CoBOE brand bar ─────────────────────────────────────────────────── */
 .coboe-header {
