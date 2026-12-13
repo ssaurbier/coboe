@@ -273,4 +273,36 @@ build-out
 │      └─ D16 G28VIX: whole-field uncertainty ──🔶 per-party sub-indices (roadmap)
 │
 └─ D14 requirements pinned · D15 legacy kept as reference · D17 NY day boundaries
-```
+
+## D18 — Credentials and the Streamlit deploy key (2026-12-13 incident)
+
+**Context:** the owner received GitHub's "SSH key added to your repository"
+emails and read them as an exposed Kalshi credential. Full audit (same day):
+
+- GitHub secret scanning across every commit: **0 alerts**.
+- Deep local scan (PEM blocks, provider tokens): clean — the only
+  key-looking text in the repo was the research notebook's **empty
+  paste-template** (`-----BEGIN PRIVATE KEY----- / <PASTE KEY HERE>`) — a
+  placeholder string, never key material, but a bad look in a showcase repo.
+- The emailed key is **Streamlit Cloud's own read-only deploy key**
+  ("Streamlit - (main, app/coboe_dashboard.py)"), registered automatically
+  by the platform when the app deploys/rebuilds. The first one was deleted
+  at the owner's demand; Streamlit re-added it 28 minutes later on the next
+  rebuild — which produced the second email and proved the whack-a-mole.
+
+- ✅ **Scrubbed** the notebook's credential cell to the pipeline's env-var
+  convention (`KALSHI_API_KEY_ID` / `KALSHI_PRIVATE_KEY_PEM`) — the repo now
+  contains no "paste key here" blocks at all; `DATA_DIR` updated to the
+  notebook's post-reorg home.
+- ✅ **SECURITY.md added** — the explicit posture: repo is public data + code,
+  credentials are env-only and never committed, the deploy key is Streamlit's,
+  read-only, scoped to an already-public repo (zero access uplift), auditable
+  via `gh api repos/ssaurbier/coboe/keys`, and re-added by design.
+- ✅ **Kept the deploy key.** The product's daily auto-refresh *is* the loop
+  Actions → commit → Streamlit rebuild → redeploy, and the rebuild clones via
+  that key. This is the standard mechanism for every Streamlit Community Cloud
+  app; the emails are GitHub's standard notification for it.
+- ❌ Delete the key on every email — whack-a-mole (re-added on next rebuild +
+  another email each time).
+- ❌ Make the repo private — defeats the showcase and the free tier.
+- ❌ Drop auto-redeploy — defeats the product (data would never refresh).
