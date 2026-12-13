@@ -188,8 +188,11 @@ div[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > 
     padding-left: 8px;
 }
 .qstats b { font-weight: 700; }
-.qrow { display: grid; grid-template-columns: repeat(4, 1fr); }
-.qrow .qr { text-align: right; }
+.qrow {
+    display: flex; flex-wrap: wrap; align-items: baseline;
+    gap: 2px 20px;
+}
+.qrow > div { white-space: nowrap; }
 .qlast { white-space: nowrap; }
 
 /* ── chart controls row ─────────────────────────────────────────────── */
@@ -429,12 +432,12 @@ def render_market_panel(key: str) -> None:
         f"""
 <div class="h2-name">CoBOE Volatility Index<span class="tkr">{ix}</span></div>
 <div class="quote-strip">
-  <div class="qcard qcard-last">
-    <div class="ql">Last Sale:</div>
+  <div class="qcard qcard-last" title="Latest {ix}-E index level (0–100 normalized entropy scale) as of Last Updated">
+    <div class="ql">Last Price:</div>
     <div class="qv">{S['last_value']:.2f}</div>
   </div>
-  <div class="qcard {chg_cls}">
-    <div class="ql">Change:</div>
+  <div class="qcard {chg_cls}" title="1-day change vs. prior NY day close ({S['prev_date']})">
+    <div class="ql">1D Change:</div>
     <div class="qv">{S['change']:+.2f} ({S['change_pct']:+.2f}%)</div>
   </div>
   <div class="qstats">
@@ -442,7 +445,7 @@ def render_market_panel(key: str) -> None:
       <div>High: <b>{S['high']:.2f}</b></div>
       <div>Open: <b>{S['open']:.2f}</b></div>
       <div>Low: <b>{S['low']:.2f}</b></div>
-      <div class="qr">Prev Close: <b>{S['prev_value']:.2f}</b></div>
+      <div>Prev Close: <b>{S['prev_value']:.2f}</b></div>
     </div>
     <div class="qlast">Last Updated: <b>{last_tick}</b></div>
   </div>
