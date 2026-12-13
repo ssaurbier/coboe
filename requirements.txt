@@ -1,0 +1,8 @@
+# Pinned to the exact versions the parity test ran against (D14) —
+# pandas 3.x is required (resample freq strings, tz handling).
+streamlit==1.68.0
+plotly==7.2.0
+pandas==3.1.2
+numpy==2.5.5
+pyarrow==26.0.1
+requests==2.34.2

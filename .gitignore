@@ -1,0 +1,31 @@
+# ── local-only environments & OS noise ───────────────────────────────────────
+.venv/
+**/__pycache__/
+**/.DS_Store
+**/.ipynb_checkpoints/
+
+# ── per-market data dirs: default-deny, allowlist the committed caches ──────
+# (raw trade dumps — hundreds of MB per market — never enter git; D6)
+d28vix/data/KXPRESNOMD-28/*
+!d28vix/data/KXPRESNOMD-28/kxvix.csv
+!d28vix/data/KXPRESNOMD-28/db_*
+!d28vix/data/KXPRESNOMD-28/panel_daily.parquet
+!d28vix/data/KXPRESNOMD-28/dollars_daily.parquet
+!d28vix/data/KXPRESNOMD-28/panel_hourly_tail.parquet
+!d28vix/data/KXPRESNOMD-28/tick_cache.parquet
+
+r28vix/data/KXPRESNOMR-28/*
+!r28vix/data/KXPRESNOMR-28/kxvix.csv
+!r28vix/data/KXPRESNOMR-28/db_*
+!r28vix/data/KXPRESNOMR-28/panel_daily.parquet
+!r28vix/data/KXPRESNOMR-28/dollars_daily.parquet
+!r28vix/data/KXPRESNOMR-28/panel_hourly_tail.parquet
+!r28vix/data/KXPRESNOMR-28/tick_cache.parquet
+
+g28vix/data/KXPRESPERSON-28/*
+!g28vix/data/KXPRESPERSON-28/kxvix.csv
+!g28vix/data/KXPRESPERSON-28/db_*
+!g28vix/data/KXPRESPERSON-28/panel_daily.parquet
+!g28vix/data/KXPRESPERSON-28/dollars_daily.parquet
+!g28vix/data/KXPRESPERSON-28/panel_hourly_tail.parquet
+!g28vix/data/KXPRESPERSON-28/tick_cache.parquet

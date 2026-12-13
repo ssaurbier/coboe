@@ -1,0 +1,79 @@
+# CoBOE · Political Index Dashboard
+
+**CoBOE** ("Conrad's Board of Options Entropy") publishes model-free
+volatility indices for politics — the way the CBOE VIX prices equity-market
+uncertainty, CoBOE prices the uncertainty implied by prediction markets.
+
+The deployed page — **[coboe.streamlit.app](https://coboe.streamlit.app)** —
+shows three indices on one page:
+
+| Index | Event | What it measures |
+|---|---|---|
+| **D28VIX** | 2028 Democratic presidential primary | Uncertainty of the Democratic nomination |
+| **R28VIX** | 2028 Republican presidential primary | Uncertainty of the Republican nomination |
+| **G28VIX** | Next presidential election (person) | Uncertainty of who the next president is — across all parties |
+
+Each index aggregates the full field of candidate contracts on Kalshi
+(every trade price is a risk-neutral probability) into:
+**E** (normalized Shannon entropy — how undecided the race is),
+**V** (Gini–Simpson — how much repricing today's prices guarantee),
+**RV30/RV7** (dollar-volume-weighted realized volatility of implied
+probabilities in log-odds space — how violently the market is repricing).
+
+The page refreshes **daily, automatically** (GitHub Actions cron ≈ 7am ET →
+commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
+[decision tree](specs/decision-tree.md) · specs 2–5 in
+[specs/](specs/).
+
+> CoBOE is an affectionate tribute to Cboe Global Markets and to Conrad; it
+> is not affiliated with, endorsed by, or in any way aware of Cboe Global
+> Markets, Kalshi, or any candidate. Nothing here is investment advice.
+
+## Repo layout
+
+```
+├── app/coboe_dashboard.py     ← the deployed page (tabs: D28/R28/G28VIX)
+├── pipeline/                  ← shared pipeline: kalshi client, index math,
+│                                 caches, bootstrap/update CLIs, self-checks
+├── d28vix/ r28vix/ g28vix/    ← per-market data (committed caches + local raw)
+│   └── data/<EVENT>/          ← db_*.parquet + kxvix.csv committed; raw CSVs
+│                                 and *_all_trades.* stay local (gitignored)
+├── specs/                     ← PRD companions: tech specs + decision tree
+├── .github/workflows/daily-update.yml  ← daily refresh cron
+└── d28vix/2028presidential.ipynb ← the original research notebook (source of
+                                    the model; parity-tested against)
+```
+
+## Local development
+
+```bash
+python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
+
+.venv/bin/streamlit run app/coboe_dashboard.py     # the combined page
+.venv/bin/python -m pipeline.selfcheck              # sanity checks, all markets
+.venv/bin/python -m pipeline.update                 # manual data refresh
+```
+
+Rebuild a market from scratch (full-history API pull, ~10–40 min, resumable):
+
+```bash
+.venv/bin/python -m pipeline.bootstrap --market r28vix   # or d28vix / g28vix
+```
+
+The shared pipeline's index math is **parity-tested**: a D28VIX rebuild from
+the original notebook's raw data reproduces the notebook's `kxvix.csv`
+exactly (worst |diff| ≈ 7e-14), so the three indices are the same model.
+
+## Deployment (once, interactive)
+
+1. One-time GitHub setup (repo `coboe`, public):
+   `brew install gh && gh auth login` (browser), then from the repo root:
+   `gh repo create coboe --public --source=. --remote=origin --push`
+2. Sign in at [share.streamlit.com](https://share.streamlit.com) with GitHub
+   → **New app** → repo `<you>/coboe`, branch `main`, main file
+   `app/coboe_dashboard.py`, **Python 3.13** → **Deploy**.
+3. Done — the daily-update workflow keeps the data fresh; every push
+   redeploys the page automatically. To force a refresh: GitHub → Actions →
+   **daily-update** → **Run workflow**.
+
+Full detail: [specs/tech-spec-4-deployment.md](specs/tech-spec-4-deployment.md).

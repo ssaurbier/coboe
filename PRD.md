@@ -1,0 +1,175 @@
+# CoBOE Political Indices — Product Requirements Document
+
+| | |
+|---|---|
+| **Product** | CoBOE Political Index Dashboard (public web page) |
+| **Owner** | Steven Saurbier |
+| **Status** | Approved — build in progress |
+| **Date** | 2026-12-13 |
+| **Related** | [specs/decision-tree.md](specs/decision-tree.md), [specs/tech-spec-2-r28vix-g28vix.md](specs/tech-spec-2-r28vix-g28vix.md), [specs/tech-spec-3-daily-updates.md](specs/tech-spec-3-daily-updates.md), [specs/tech-spec-4-deployment.md](specs/tech-spec-4-deployment.md), [specs/tech-spec-5-combined-page.md](specs/tech-spec-5-combined-page.md) |
+
+---
+
+## 1. Vision
+
+One public, CoBOE-branded page that shows **how uncertain the 2028 U.S. presidential
+race is, and how violently the market is repricing it** — for each of the three
+Kalshi events that define the race:
+
+| Index | Event | Kalshi event ticker | What it measures |
+|---|---|---|---|
+| **D28VIX** | 2028 Democratic presidential primary | `KXPRESNOMD-28` | Uncertainty of the Democratic nomination |
+| **R28VIX** | 2028 Republican presidential primary | `KXPRESNOMR-28` | Uncertainty of the Republican nomination |
+| **G28VIX** | Next presidential election (person) | `KXPRESPERSON-28` | Uncertainty of the general-election winner (all parties) |
+
+Each index aggregates the full field of candidate contracts — every trade price
+is a risk-neutral probability — into model-free readings, exactly the way the
+CBOE VIX aggregates a strip of SPX options. The page refreshes **daily, fully
+automatically**, and is hosted **on Streamlit Community Cloud from a public
+GitHub repo** so anyone can visit.
+
+> CoBOE ("Conrad's Board of Options Entropy") is an affectionate tribute to Cboe
+> Global Markets and to Conrad. It is not affiliated with, endorsed by, or in
+> any way aware of Cboe, Kalshi, or any candidate. Nothing on the page is
+> investment advice.
+
+## 2. Background
+
+D28VIX already exists as a working one-market pipeline inside `2028presidential.ipynb`:
+a full pull of every trade on the `KXPRESNOMD-28` event (~3.1M ticks, 2025-01 → now),
+a daily cross-section model (last-price panels, normalized probability field), and a
+volatility-index family (E / V / RV30 / RV7). `prep_dashboard_data.py` turns those
+outputs into dashboard parquets, and `coboe_dashboard.py` renders a polished
+Cboe-skinned Streamlit page — currently local-only, single-index.
+
+This build-out productizes that research into a shared pipeline, clones it onto two
+new markets (R28VIX, G28VIX), combines all three indices onto a single tabbed page,
+and takes the whole thing to a public URL with daily automated data refresh.
+
+## 3. Users
+
+1. **The general public** — anyone visiting the page; no login, no explanation
+   needed beyond the built-in fine print. Primary design audience.
+2. **The owner** — monitoring the race, the indices, and the data pipeline's
+   health (freshness, volume, anomalies).
+3. **Future CoBOE research** — the pipeline is the foundation for more races
+   and more index families ("more races to come").
+
+## 4. Index definitions (the product)
+
+From the daily normalized field `p̂ᵢ` (last trade price per candidate per
+America/New_York day, forward-filled after a candidate's first trade, then
+normalized so Σ p̂ᵢ = 1):
+
+| Reading | Formula | Meaning |
+|---|---|---|
+| `*-E` | `100 · H(p̂) / ln N` where `H(p̂) = −Σ p̂ᵢ ln p̂ᵢ`, `N` = candidates priced | Normalized Shannon entropy (0–100) — how undecided the race is |
+| `*-V` | `100 · (1 − Σ p̂ᵢ²)` | Gini–Simpson (0–100) — how much repricing today's prices guarantee before the race settles |
+| `*-RV30` | dollar-volume-weighted pooled σ of daily Δlog-odds, trailing 30d, annualized (√365) | How violently the field repriced over the last month |
+| `*-RV7` | same, trailing 7d | Fast repricing speed (VIX9D-style) |
+| `entropy_bits` | `H(p̂) / ln 2` | Raw entropy in bits — "surprise left in the race" |
+| `n_priced` | count of candidates with a price | Breadth of the field |
+
+Volume bars on every chart are **dollar volume** (notional traded per period), not
+trade counts — raw tick counts are dominated by sub-penny program-trading churn on
+longshot contracts.
+
+## 5. Requirements
+
+Feature numbering matches the build request. Detailed engineering specs live in the
+linked tech specs.
+
+### F1 — Restructure into `d28vix/` ✅
+Everything that was at the root of the kalshi folder moves into `d28vix/` unchanged
+(notebook, prep script, legacy dashboard, `.streamlit/`, `data/`). The notebook is
+preserved as the original research artifact. The old `.coboe-venv` (which embeds
+absolute paths and breaks when moved) is replaced by a repo-root `.venv` rebuilt
+from the exact same package freeze. [spec 2](specs/tech-spec-2-r28vix-g28vix.md)
+
+### F1a — Documentation housecleaning ✅
+This PRD, four tech specs (one per feature below), and a
+[decision tree](specs/decision-tree.md) recording every decision — including
+branches/forks considered and rejected — ship inside the repo under `specs/`.
+
+### F2 — R28VIX + G28VIX pipelines
+Near-exact duplicates of the D28VIX pipeline (same math, same outputs, same
+folder layout) for the two new markets, productionized as one **shared,
+parametrized pipeline module** instead of copy-pasted per-market scripts, with a
+**parity test** proving the shared code reproduces the notebook's D28VIX numbers
+exactly. [spec 2](specs/tech-spec-2-r28vix-g28vix.md)
+
+- R28VIX — `KXPRESNOMR-28`, 67 markets, history from 2024-11.
+- G28VIX — `KXPRESPERSON-28`, 54 markets, history from 2025-05. Candidate names
+  come from `no_sub_title` / `custom_strike["Pres candidate"]` (market titles are
+  generic). G28VIX is whole-field uncertainty across parties.
+
+### F3 — Daily automated refresh
+A GitHub Actions cron job (**12:00 UTC ≈ 7am ET daily**) pulls the trailing
+trade window for all three markets from the public Kalshi API, rebuilds the
+affected index rows, commits the refreshed data, and pushes. Streamlit Community
+Cloud redeploys automatically on push. No machine needs to stay awake.
+[spec 3](specs/tech-spec-3-daily-updates.md)
+
+### F4 — GitHub + Streamlit Community Cloud deployment
+Repo `coboe` (public) on GitHub hosts code + compact committed data (raw trade
+CSVs stay local; only `db_*` dashboard parquets + rebuild caches are committed —
+a few MB). The app is deployed from the repo at **`coboe.streamlit.app`** (main
+file `app/coboe_dashboard.py`, Python 3.13, requirements pinned).
+[spec 4](specs/tech-spec-4-deployment.md)
+
+### F5 — One page, all indices
+A single page with a **family strip** (all three indices' last values + daily
+change, always visible) and **tabs per market** (D28VIX / R28VIX / G28VIX). Each
+tab is a full panel: quote strip (last / change / high / low / open / prev
+close), zoom pills (1D … All), variant dropdown (E / V / RV30 / RV7),
+Linear/Log scale, CSV download, interactive chart with volume bars and
+rangeslider, index readout grid, and per-market fine print.
+[spec 5](specs/tech-spec-5-combined-page.md)
+
+## 6. Success criteria
+
+1. `pipeline/selfcheck.py` parity: D28VIX rebuilt from local raw data matches the
+   existing `kxvix.csv` / `db_stats.json` exactly (float tolerance) — the shared
+   pipeline is provably the same model.
+2. R28VIX + G28VIX bootstraps complete; sanity checks pass (indices ∈ [0, 100],
+   trade totals consistent with API `volume_fp`, dates current).
+3. The daily-update job is **idempotent** (second run → zero diff) and its
+   GitHub Actions workflow lands a fresh-data commit when manually dispatched.
+4. The public URL loads for a logged-out visitor; all three tabs render and
+   interact correctly (zoom / variant / scale / download); charts show volume
+   bars, rangesliders, and current annotations.
+5. Repo stays small (committed data < ~10 MB); no secrets or credentials in the
+   repo; raw 600 MB trade CSVs excluded from git.
+
+## 7. Non-goals (explicitly out of scope for v1)
+
+- No accounts, auth, or paywall — public page, public data.
+- No trading signals or investment advice — read-only research product.
+- No intraday/streaming refresh — daily cadence (data itself trades 24/7;
+  the index family includes intraday hourly series for 1D/5D zooms, but the
+  refresh cycle is daily).
+- No Compare / critical-period overlays — the legacy dashboard code already
+  has placeholders ("v2") for these; deferred again.
+- No additional races or index families — the pipeline is parametrized, so
+  adding a market should be a config entry + bootstrap, but none are added now.
+- No prediction or aggregation beyond what the markets themselves imply.
+
+## 8. Risks & mitigations
+
+| Risk | Mitigation |
+|---|---|
+| Anonymous API rate limits throttle bootstraps (2 big full-history pulls) | Token-bucket client that mirrors Kalshi's limits + resumable per-market checkpoints + automatic 400-page-guard re-splitting |
+| GitHub Actions cron drifts / misses a day | Workflow is `workflow_dispatch`-triggerable; next run heals; cache window (14d) tolerates multi-day gaps |
+| New candidates listed mid-race change the field | Update run re-lists event markets each time and pulls full history for new tickers |
+| Kalshi changes API shape / renames fields | Client is small + field-normalization step in one place (`pipeline/kalshi.py`) |
+| pandas 3.x behavior differences vs notebook env | Requirements pinned to the exact working versions; parity test guards the math |
+| Global git LFS filter (`required = true`) blocks commits | Verify `git lfs` works in-repo before first commit; data files are plain git blobs |
+| Streamlit Cloud env drift from local | Same pinned `requirements.txt`; no local paths in app code |
+
+## 9. Roadmap after v1
+
+- Compare mode (overlay two indices) — the legacy code's "v2" placeholder.
+- Critical-period shading toggle (already wired in legacy code, off by default).
+- Per-candidate probability charts (the notebook's cell-17 style) per tab.
+- Party sub-indices for G28VIX (the API's `subtitle` field carries party tags).
+- More races: any Kalshi multi-candidate event is a config entry away.
