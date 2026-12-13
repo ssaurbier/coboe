@@ -12,12 +12,13 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import subprocess
 
 import numpy as np
 import pandas as pd
 
 from . import cache
-from .config import MARKETS, TZ, Market
+from .config import MARKETS, REPO_ROOT, TZ, Market
 from .update import update
 
 CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
@@ -27,6 +28,16 @@ CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
 
 def _sha(path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _tracked(path) -> bool:
+    """Is the file tracked by git? True when git can't say (not a repo)."""
+    try:
+        r = subprocess.run(["git", "ls-files", "--error-unmatch", "--",
+                            str(path)], cwd=REPO_ROOT, capture_output=True)
+    except OSError:
+        return True
+    return r.returncode != 1       # 1 is git's one definitive "not in the index"
 
 
 def sanity(m: Market) -> list[str]:
@@ -102,6 +113,21 @@ def sanity(m: Market) -> list[str]:
         tick_day = ticks.index[-1].tz_convert(TZ).normalize().tz_localize(None)
         if tick_day < E.index[-1] - pd.Timedelta(days=1):
             problems.append("tick cache does not reach the series last day")
+
+    # the cumulative trade count can never sit below the trades still in the
+    # window cache — a count below it was reset (cache_meta.json went missing)
+    if stats["n_trades_total"] < len(ticks):
+        problems.append(f"trade counter reset: n_trades_total "
+                        f"{stats['n_trades_total']:,} < {len(ticks):,} trades "
+                        f"in the tick cache")
+
+    # every cache file must be tracked by git — a fresh clone (the GitHub
+    # Actions runner) has only what is committed
+    untracked = [k for k in CHECKED_FILES
+                 if p[k].exists() and not _tracked(p[k])]
+    if untracked:
+        problems.append(f"cache files not tracked by git (absent on a fresh "
+                        f"clone): {untracked}")
 
     return problems
 

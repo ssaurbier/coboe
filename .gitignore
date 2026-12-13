@@ -6,6 +6,8 @@
 
 # ── per-market data dirs: default-deny, allowlist the committed caches ──────
 # (raw trade dumps — hundreds of MB per market — never enter git; D6)
+# cache_meta.json is part of the committed cache: the daily update resumes its
+# cumulative counters and seen-sets from it, and a fresh clone has nothing else.
 d28vix/data/KXPRESNOMD-28/*
 !d28vix/data/KXPRESNOMD-28/kxvix.csv
 !d28vix/data/KXPRESNOMD-28/db_*
@@ -13,6 +15,7 @@ d28vix/data/KXPRESNOMD-28/*
 !d28vix/data/KXPRESNOMD-28/dollars_daily.parquet
 !d28vix/data/KXPRESNOMD-28/panel_hourly_tail.parquet
 !d28vix/data/KXPRESNOMD-28/tick_cache.parquet
+!d28vix/data/KXPRESNOMD-28/cache_meta.json
 
 r28vix/data/KXPRESNOMR-28/*
 !r28vix/data/KXPRESNOMR-28/kxvix.csv
@@ -21,6 +24,7 @@ r28vix/data/KXPRESNOMR-28/*
 !r28vix/data/KXPRESNOMR-28/dollars_daily.parquet
 !r28vix/data/KXPRESNOMR-28/panel_hourly_tail.parquet
 !r28vix/data/KXPRESNOMR-28/tick_cache.parquet
+!r28vix/data/KXPRESNOMR-28/cache_meta.json
 
 g28vix/data/KXPRESPERSON-28/*
 !g28vix/data/KXPRESPERSON-28/kxvix.csv
@@ -29,3 +33,4 @@ g28vix/data/KXPRESPERSON-28/*
 !g28vix/data/KXPRESPERSON-28/dollars_daily.parquet
 !g28vix/data/KXPRESPERSON-28/panel_hourly_tail.parquet
 !g28vix/data/KXPRESPERSON-28/tick_cache.parquet
+!g28vix/data/KXPRESPERSON-28/cache_meta.json

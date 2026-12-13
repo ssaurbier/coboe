@@ -70,11 +70,24 @@ def load_state(m: Market, required: bool = True) -> State | None:
     st.meta = (json.loads(p["meta"].read_text())
                if p["meta"].exists() else {})
     if "n_trades_total" not in st.meta:
-        # bootstrap pre-meta caches (defensive) — reconstruct what we can
-        st.meta.setdefault("n_trades_total", 0)
-        st.meta.setdefault("candidates_seen", [])
+        # cache_meta.json is committed (D6), so this is a pre-meta cache or the
+        # file was dropped. Reconstruct from the other committed files rather
+        # than restarting the counters: a restart publishes the window's trade
+        # count as the event's whole history and makes every ticker look newly
+        # listed (full-history re-pull). Tickers can't be recovered here (no
+        # ticker → candidate map) — update() falls back to the panels.
+        st.meta.setdefault("n_trades_total", _published_total(m))
+        st.meta.setdefault("candidates_seen", list(st.panel_daily.columns))
         st.meta.setdefault("traded_tickers", [])
     return st
+
+
+def _published_total(m: Market) -> int:
+    """Cumulative trade count last published to db_stats.json, else 0."""
+    try:
+        return int(json.loads(m.paths["stats"].read_text())["n_trades_total"])
+    except (OSError, ValueError, TypeError, KeyError):
+        return 0
 
 
 # ── update-window helpers (spec 3 §3) ────────────────────────────────────────

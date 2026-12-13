@@ -22,6 +22,18 @@ from . import outputs
 from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, Market
 
 
+def _traded_before(st: cache.State, markets: pd.DataFrame, m: Market) -> set[str]:
+    """Tickers that already have history in the committed cache, so a trailing
+    pull is all they need: the meta's seen-set plus every ticker whose
+    candidate already has a panel column. The panel check is what keeps a
+    missing (or partial) meta from sending the whole event down the
+    full-history path."""
+    priced = set(st.panel_daily.columns)
+    return (set(st.meta.get("traded_tickers", []))
+            | {r["ticker"] for r in markets.to_dict("records")
+               if m.candidate_of(r) in priced})
+
+
 def _pull_window(m: Market, markets: pd.DataFrame, min_ts: int,
                  traded_before: set[str]) -> pd.DataFrame:
     """Trailing-window trades for every listed market, threaded. New tickers
@@ -63,8 +75,8 @@ def update(m: Market) -> bool:
     min_ts = int(win_ts.timestamp())
 
     markets = kalshi.list_event_markets(m.event_ticker)
-    pulled = _pull_window(m, markets, min_ts,
-                           set(st.meta.get("traded_tickers", [])))
+    traded_before = _traded_before(st, markets, m)
+    pulled = _pull_window(m, markets, min_ts, traded_before)
 
     merged = pd.concat([st.tick_cache, pulled])
     merged = merged.drop_duplicates(subset="trade_id").sort_index()
@@ -78,9 +90,9 @@ def update(m: Market) -> bool:
     n_new = len(set(ticks["trade_id"]) - old_ids)
     n_total = int(st.meta.get("n_trades_total", 0)) + n_new
     candidates_seen = sorted(set(st.meta.get("candidates_seen", []))
+                             | set(st.panel_daily.columns)
                              | set(ticks["candidate"]))
-    traded_tickers = sorted(set(st.meta.get("traded_tickers", []))
-                            | set(ticks["market_ticker"]))
+    traded_tickers = sorted(traded_before | set(ticks["market_ticker"]))
 
     # spliced full-history panels: frozen rows before the window + rebuilt rows
     # inside it (seeded with the carry-in prices) — identical to a full-history
@@ -149,8 +161,8 @@ def update(m: Market) -> bool:
                               "vol_hourly": vol_hourly,
                               "panel_hourly_tail": panel_hourly_tail,
                               "tick_cache": ticks, "stats": stats, "meta": meta})
-    print(f"{m.key}: {n_new:,} new trades → as of {stats['last_date']} "
-          f"({m.index_name}-E {stats['last_value']:.2f})")
+    print(f"{m.key}: {n_new:,} new trades ({n_total:,} total) → as of "
+          f"{stats['last_date']} ({m.index_name}-E {stats['last_value']:.2f})")
     return True
 
 
