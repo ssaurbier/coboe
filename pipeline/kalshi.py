@@ -21,6 +21,7 @@ import threading
 import time
 import typing as t
 
+import numpy as np
 import pandas as pd
 import requests
 
@@ -201,7 +202,9 @@ def _pull_chain(path: str, ticker: str,
         if cursor:
             p["cursor"] = cursor
         if min_ts is not None:
-            p.update(min_ts=min_ts, max_ts=max_ts)
+            p["min_ts"] = min_ts
+        if max_ts is not None:
+            p["max_ts"] = max_ts
         body = api_get(path, p)
         page = body.get("trades") or []
         rows.extend(page)
@@ -240,12 +243,49 @@ def _epoch(s: str) -> int:
     return int(dt.datetime.fromisoformat(str(s).replace("Z", "+00:00")).timestamp())
 
 
+def _pull_windowed(ticker: str, t_start: int, t_end: int,
+                   window_days: int = 10) -> list[dict]:
+    """Adaptive parallel time-window re-pull when a single cursor chain hits
+    PAGE_CAP: walks down a splitting ladder (window_days → 3d → 1d → 6h)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    span_days = max((t_end - t_start) / 86400.0, 0.01)
+    candidates = [window_days, 3, 1, 0.25]
+    # Keep strictly decreasing steps that actually partition the span
+    ladder: list[float] = []
+    for step in candidates:
+        if step < span_days and (not ladder or step < ladder[-1]):
+            ladder.append(step)
+    if not ladder:
+        ladder = [0.25]
+
+    todo = _splits(t_start, t_end, ladder[0])
+    i, wrows = 0, []
+    while todo and i < len(ladder):
+        before, still_capped = len(wrows), []
+        with ThreadPoolExecutor(max_workers=10) as pool:
+            pairs = list(zip(todo, pool.map(lambda w: _pull_window(ticker, *w), todo)))
+        for (a, b), (r, cap) in pairs:
+            wrows.extend(r)
+            if cap:
+                still_capped.append((a, b))
+        print(f"      {ticker} pass @{ladder[i]}d: {len(todo)} spans, "
+              f"+{len(wrows) - before:,} rows, {len(still_capped)} capped")
+        i += 1
+        if still_capped and i < len(ladder):
+            todo = [s for span in still_capped for s in _splits(*span, ladder[i])]
+        else:
+            if still_capped:
+                print(f"      !! {ticker} spans still capped at {ladder[-1]}d — may be truncated")
+            todo = []
+    return wrows
+
+
 def get_all_trades(ticker: str, open_time: str | None = None,
                    window_days: int = 10) -> pd.DataFrame:
     """Every trade for one market: both endpoints, deduped on trade_id,
     normalized, oldest → newest. A chain that hits the page cap is re-pulled
-    as parallel time windows with adaptive re-splitting (10d → 1d → 6h) —
-    generalized from the notebook's WINDOWED_MARKETS special case."""
+    as parallel time windows with adaptive re-splitting (10d → 3d → 1d → 6h)."""
     rows = []
     capped_any = False
     for path in TRADE_ENDPOINTS:
@@ -254,41 +294,32 @@ def get_all_trades(ticker: str, open_time: str | None = None,
         capped_any = capped_any or capped
 
     if capped_any and open_time:                     # mega-book → windowed re-pull
-        t_start = min(_epoch(open_time), int(time.time()))
-        todo = _splits(t_start, int(time.time()), window_days)
-        ladder = [window_days, 1, 0.25]              # 10d → 1d → 6h
-        i, wrows = 0, []
-        while todo and i < len(ladder):
-            before, still_capped = len(wrows), []
-            from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=10) as pool:
-                pairs = list(zip(todo, pool.map(lambda w: _pull_window(ticker, *w), todo)))
-            for (a, b), (r, cap) in pairs:
-                wrows.extend(r)
-                if cap:
-                    still_capped.append((a, b))
-            print(f"      {ticker} pass @{ladder[i]}d: {len(todo)} spans, "
-                  f"+{len(wrows) - before:,} rows, {len(still_capped)} capped")
-            i += 1
-            if still_capped and i < len(ladder):
-                todo = [s for span in still_capped for s in _splits(*span, ladder[i])]
-            else:
-                if still_capped:
-                    print(f"      !! {ticker} spans still capped at 6h — may be truncated")
-                todo = []
-        rows.extend(wrows)
+        now_ts = int(time.time())
+        t_start = min(_epoch(open_time), now_ts)
+        rows.extend(_pull_windowed(ticker, t_start, now_ts, window_days=window_days))
 
     df = pd.DataFrame(rows)
     return normalize_trades(df) if not df.empty else df
 
 
-def get_trades_since(ticker: str, min_ts: int) -> pd.DataFrame:
+def get_trades_since(ticker: str, min_ts: int,
+                     window_days: int = 10) -> pd.DataFrame:
     """Both endpoints for one market since `min_ts` (epoch s) — the daily
-    update path. Small pulls never need windowing."""
+    update path. Falls back to adaptive time-window splitting if a high-volume
+    window hits PAGE_CAP instead of silently truncating."""
     rows = []
+    capped_any = False
     for path in TRADE_ENDPOINTS:
-        r, _ = _pull_chain(path, ticker, min_ts=min_ts)
+        r, capped = _pull_chain(path, ticker, min_ts=min_ts)
         rows.extend(r)
+        capped_any = capped_any or capped
+
+    if capped_any:
+        now_ts = int(time.time())
+        if min_ts < now_ts:
+            print(f"      {ticker} incremental pull hit PAGE_CAP — re-splitting window")
+            rows.extend(_pull_windowed(ticker, min_ts, now_ts, window_days=window_days))
+
     df = pd.DataFrame(rows)
     return normalize_trades(df) if not df.empty else df
 
@@ -296,14 +327,16 @@ def get_trades_since(ticker: str, min_ts: int) -> pd.DataFrame:
 def _empty_canonical() -> pd.DataFrame:
     """Empty frame with the canonical schema (markets that never traded)."""
     df = pd.DataFrame(columns=["trade_id", "market_ticker", "yes_price",
-                               "count", "notional_usd", "probability"])
+                               "count", "notional_usd", "probability",
+                               "taker_side"])
     return df.set_index(pd.DatetimeIndex([], name="created_time", tz="UTC"))
 
 
 def normalize_trades(df: pd.DataFrame) -> pd.DataFrame:
     """API rows → canonical schema: trade_id, created_time (UTC),
-    market_ticker, yes_price (0–1), count, notional_usd, probability."""
-    df = df.drop_duplicates(subset="trade_id")
+    market_ticker, yes_price (0–1), count, notional_usd (symmetric minority-
+    side risk capital: min(p, 1-p)·count), probability, taker_side."""
+    df = df.drop_duplicates(subset="trade_id").copy()
     df["created_time"] = pd.to_datetime(df["created_time"], utc=True,
                                         format="ISO8601")
     for src, dst in (("count_fp", "count"),
@@ -312,7 +345,11 @@ def normalize_trades(df: pd.DataFrame) -> pd.DataFrame:
             df[dst] = pd.to_numeric(df[src], errors="coerce")
     df["market_ticker"] = df["ticker"]
     df["probability"] = df["yes_price"]
-    df["notional_usd"] = df["yes_price"] * df["count"]
+    df["notional_usd"] = np.minimum(df["yes_price"], 1.0 - df["yes_price"]) * df["count"]
+    if "taker_side" in df.columns:
+        df["taker_side"] = df["taker_side"].astype("string").str.lower()
+    else:
+        df["taker_side"] = pd.Series(pd.NA, index=df.index, dtype="string")
     return df.sort_values("created_time").reset_index(drop=True)
 
 

@@ -57,22 +57,23 @@ and takes the whole thing to a public URL with daily automated data refresh.
 
 ## 4. Index definitions (the product)
 
-From the daily normalized field `p̂ᵢ` (last trade price per candidate per
-America/New_York day, forward-filled after a candidate's first trade, then
-normalized so Σ p̂ᵢ = 1):
+From the completed-day closed probability simplex `p̂ᵢ` (closing-window bid-ask
+midpoint or VWAP per candidate per completed `America/New_York` day,
+forward-filled after first trade, Power-devigged when `Σ pᵢ > 1`, and paired
+with an explicit unlisted residual `1 − Σ pᵢ` when `Σ pᵢ < 1`):
 
 | Reading | Formula | Meaning |
 |---|---|---|
-| `*-E` | `100 · H(p̂) / ln N` where `H(p̂) = −Σ p̂ᵢ ln p̂ᵢ`, `N` = candidates priced | Normalized Shannon entropy (0–100) — how undecided the race is |
-| `*-V` | `100 · (1 − Σ p̂ᵢ²)` | Gini–Simpson (0–100) — how much repricing today's prices guarantee before the race settles |
-| `*-RV30` | dollar-volume-weighted pooled σ of daily Δlog-odds, trailing 30d, annualized (√365) | How violently the field repriced over the last month |
-| `*-RV7` | same, trailing 7d | Fast repricing speed (VIX9D-style) |
-| `entropy_bits` | `H(p̂) / ln 2` | Raw entropy in bits — "surprise left in the race" |
-| `n_priced` | count of candidates with a price | Breadth of the field |
+| `*-E` | `100 · (1 − exp(−H(p̂))) = 100 · (1 − 1/¹D)` where `H(p̂) = −Σ p̂ᵢ ln p̂ᵢ` | N-invariant Shannon dispersion (0–100) — how undecided the full field is |
+| `*-V` | `100 · (1 − Σ p̂ᵢ²) = 100 · (1 − 1/²D)` | Gini–Simpson (0–100) — L2 martingale variance budget (`0 ≤ V ≤ E < 100`) |
+| `*-RV30` | `√(EWMA₃₀(d_FR²) · 365)` where `d_FR = 2 arccos(Σ √(p̂_t · p̂_{t−1}))` | 30d annualized Fisher–Rao simplex velocity (rad/√yr) |
+| `*-RV7` | `√(EWMA₇(d_FR²) · 365)` | Fast 7d annualized Fisher–Rao simplex velocity (rad/√yr) |
+| `entropy_bits` | `H(p̂) / ln 2` (with effective field `¹D = 2^H`, contenders `²D`) | Raw Shannon entropy in bits — KL martingale information budget |
+| `n_priced` | count of candidates with `p > 0` | Breadth of the active listed field |
 
-Volume bars on every chart are **dollar volume** (notional traded per period), not
-trade counts — raw tick counts are dominated by sub-penny program-trading churn on
-longshot contracts.
+Volume bars on every chart are **symmetric minority-side risk dollars**
+(`min(p, 1 − p) · count`), preserving YES/NO symmetry while preventing
+sub-penny program-trading churn on longshot contracts from dominating.
 
 ## 5. Requirements
 

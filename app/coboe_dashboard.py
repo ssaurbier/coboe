@@ -30,7 +30,7 @@ import streamlit as st
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:                 # so `pipeline` is importable
     sys.path.insert(0, str(REPO_ROOT))             # both locally and on Streamlit Cloud
-from pipeline.config import MARKETS               # noqa: E402
+from pipeline.config import MARKETS, TZ           # noqa: E402
 
 # ── CoBOE brand palette (lifted from cboe.com, computed styles) ────────────
 NAVY = "#172142"
@@ -73,12 +73,13 @@ def load_market(key: str):
     vol_daily = pd.read_parquet(p["db_vol_daily"])
     vol_hourly = pd.read_parquet(p["db_vol_hourly"])
     stats = json.loads(p["stats"].read_text())
-    # naive local (New York) timestamps — plotly-friendly
-    if hourly.index.tz is not None:
-        hourly.index = hourly.index.tz_localize(None)
-    for df in (vol_daily, vol_hourly):
+    # Hourly caches are stored in UTC (DST-safe); convert to local NY wall time
+    # for read-only Plotly display only.
+    for df in (hourly, vol_hourly):
         if df.index.tz is not None:
-            df.index = df.index.tz_localize(None)
+            df.index = df.index.tz_convert(TZ).tz_localize(None)
+    if vol_daily.index.tz is not None:
+        vol_daily.index = vol_daily.index.tz_convert(TZ).normalize().tz_localize(None)
     return daily, hourly, vol_daily, vol_hourly, stats
 
 
@@ -86,10 +87,10 @@ def variants(m) -> dict[str, tuple[str, bool]]:
     """Variant menu: display label → (column, has intraday hourly data?)."""
     ix = m.index_name
     return {
-        f"{ix}-E · uncertainty level": (f"{ix}_E", True),
-        f"{ix}-V · variance still priced in": (f"{ix}_V", True),
-        f"{ix}-RV30 · 30d repricing speed": (f"{ix}_RV30", False),
-        f"{ix}-RV7 · fast repricing speed": (f"{ix}_RV7", False),
+        f"{ix}-E · Shannon dispersion": (f"{ix}_E", True),
+        f"{ix}-V · Gini–Simpson variance budget": (f"{ix}_V", True),
+        f"{ix}-RV30 · 30d Fisher-Rao velocity": (f"{ix}_RV30", False),
+        f"{ix}-RV7 · 7d Fisher-Rao velocity": (f"{ix}_RV7", False),
     }
 
 
@@ -416,12 +417,13 @@ def window(frames, ix_name: str, zoom: str, col: str, hourly_ok: bool):
     """(index series, volume series, x0, x1, freq) for a zoom + variant."""
     daily, hourly, vol_daily, vol_hourly = frames
     last_date = daily[f"{ix_name}_E"].index[-1]
-    if zoom in ("1D", "5D") and hourly_ok:
+    if zoom in ("1D", "5D") and hourly_ok and not hourly.empty:
         days = 1 if zoom == "1D" else 5
-        start = last_date - pd.Timedelta(days=days - 1)
+        live_day = max(last_date, hourly.index[-1].normalize())
+        start = live_day - pd.Timedelta(days=days - 1)
         idx = hourly.loc[hourly.index.normalize() >= start, col].dropna()
         vol = vol_hourly.loc[vol_hourly.index.normalize() >= start, "dollars"]
-        return idx, vol, start, last_date + pd.Timedelta(days=1), "h"
+        return idx, vol, start, live_day + pd.Timedelta(days=1), "h"
     spans = {"1D": 1, "5D": 5, "1m": 30, "3m": 91, "6m": 183, "1y": 365}
     if zoom == "YTD":
         start = pd.Timestamp(year=last_date.year, month=1, day=1)
@@ -446,19 +448,22 @@ def render_market_panel(key: str) -> None:
     ix = m.index_name
     VARIANTS = variants(m)
     last_tick = pd.Timestamp(S["last_tick"]).strftime("%Y-%m-%d T: %H:%M:%S")
+    eff_f = S.get("eff_field", float(np.exp(S["entropy_bits"] * np.log(2.0))))
+    eff_c = S.get("eff_contenders", 1.0 / max(1.0 - S[f"{ix}_V"] / 100.0, 1e-9))
 
     # panel: index name + quote strip
     chg_cls = "qcard-down" if S["change"] < 0 else "qcard-up"
+    chg_label = "Intraday Change:" if S.get("has_live_intraday") else "1D Change:"
     st.markdown(
         f"""
 <div class="h2-name">CoBOE Volatility Index<span class="tkr">{ix}</span></div>
 <div class="quote-strip">
-  <div class="qcard qcard-last" title="Latest {ix}-E index level (0–100 normalized entropy scale) as of Last Updated">
+  <div class="qcard qcard-last" title="Latest {ix}-E level (0–100 N-invariant Shannon dispersion scale) as of Last Updated">
     <div class="ql">Last Price:</div>
     <div class="qv">{S['last_value']:.2f}</div>
   </div>
-  <div class="qcard {chg_cls}" title="1-day change vs. prior NY day close ({S['prev_date']})">
-    <div class="ql">1D Change:</div>
+  <div class="qcard {chg_cls}" title="Change vs. prior completed NY day close ({S['prev_date']})">
+    <div class="ql">{chg_label}</div>
     <div class="qv">{S['change']:+.2f} ({S['change_pct']:+.2f}%)</div>
   </div>
   <div class="qstats">
@@ -520,6 +525,9 @@ def render_market_panel(key: str) -> None:
     crit = st.session_state.get(f"crit_{key}", False)
 
     # chart
+    if idx_s.empty:
+        st.info(f"No {variant_name} observations in the selected {zoom_choice} window.")
+        return
     end_ts, end_val = idx_s.index[-1], float(idx_s.iloc[-1])
     bar_ms = (3600 * 1000 if freq == "h" else 86400 * 1000) * 0.62
     vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
@@ -575,11 +583,13 @@ def render_market_panel(key: str) -> None:
     )
 
     # log mode logs BOTH axes; explicit ranges (plotly log autorange
-    # misbehaves with overlaid axes)
+    # misbehaves with overlaid axes); guard against all-zero series
     y1_extra, y2_extra = {}, {}
     if log_scale:
-        lo = max(float(idx_s.min()), 1e-2)
-        y1_extra = {"range": [np.log10(lo * 0.97), np.log10(float(idx_s.max()) * 1.03)]}
+        pos_idx = idx_s[idx_s > 0]
+        lo = max(float(pos_idx.min()), 1e-2) if len(pos_idx) else 1e-2
+        hi = max(float(idx_s.max()), lo * 1.1)
+        y1_extra = {"range": [np.log10(lo * 0.97), np.log10(hi * 1.03)]}
         pos = vol_s[vol_s > 0]
         if len(pos):
             y2_extra = {"range": [np.log10(float(pos.min()) * 0.7),
@@ -605,18 +615,22 @@ def render_market_panel(key: str) -> None:
         dragmode="zoom",
     )
     st.plotly_chart(fig, config={"displayModeBar": False, "responsive": True},
-                    use_container_width=True)
+                    width="stretch")
 
     # index readout
+    daily_note = (f"completed daily series through {S['last_date']} · "
+                  f"live quote {S['live_date']}"
+                  if S.get("has_live_intraday")
+                  else f"completed daily series through {S['last_date']}")
     st.markdown(
         f"""
 <div class="readout-title">{ix} Index Readout</div>
 <div class="readout-grid">
-  <div><span class="rl">{ix}-E · uncertainty level</span><b>{S['last_value']:.2f}</b></div>
-  <div><span class="rl">{ix}-V · variance still priced in</span><b>{S[f'{ix}_V']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV30 · 30d repricing speed</span><b>{S[f'{ix}_RV30']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV7 · fast repricing speed</span><b>{S[f'{ix}_RV7']:.2f}</b></div>
-  <div><span class="rl">Entropy · bits of surprise left</span><b>{S['entropy_bits']:.2f}</b></div>
+  <div><span class="rl">{ix}-E · Shannon dispersion</span><b>{S['last_value']:.2f}</b></div>
+  <div><span class="rl">{ix}-V · Gini–Simpson (L2)</span><b>{S[f'{ix}_V']:.2f}</b></div>
+  <div><span class="rl">{ix}-RV30 · 30d Fisher-Rao (rad/√yr)</span><b>{S[f'{ix}_RV30']:.2f}</b></div>
+  <div><span class="rl">{ix}-RV7 · 7d Fisher-Rao (rad/√yr)</span><b>{S[f'{ix}_RV7']:.2f}</b></div>
+  <div><span class="rl">Entropy (bits) · ¹D = {eff_f:.1f}</span><b>{S['entropy_bits']:.2f}</b></div>
   <div><span class="rl">52 Week High</span><b>{S['w52_high']:.2f}</b></div>
   <div><span class="rl">52 Week Low</span><b>{S['w52_low']:.2f}</b></div>
   <div><span class="rl">All-Time High</span><b>{S['all_high']:.2f}</b></div>
@@ -624,9 +638,9 @@ def render_market_panel(key: str) -> None:
   <div><span class="rl">Candidates priced</span><b>{S['n_priced']}</b></div>
 </div>
 <div class="readout-note">
-  <div>as of {S['last_date']}</div>
+  <div>{daily_note}</div>
   <div>last tick {last_tick} ET</div>
-  <div>{S['n_trades_total']:,} trades across {S['n_candidates']} candidate contracts</div>
+  <div>{S['n_trades_total']:,} trades across {S['n_candidates']} candidate contracts · ¹D = {eff_f:.1f} eff. field · ²D = {eff_c:.1f} eff. contenders</div>
   <div>{m.resolution_note}</div>
 </div>
 
@@ -634,21 +648,28 @@ def render_market_panel(key: str) -> None:
 The CoBOE Volatility Index ({ix} — the VIX of {m.event_title.lower()})
 measures the uncertainty priced into {RACE_TEXT[key]}. Where the CBOE VIX
 aggregates a strip of SPX options into 30-day implied volatility, {ix}
-aggregates the full field of candidate contracts — every trade price is a
-risk-neutral probability — into model-free readings: {ix}-E, the Shannon
-entropy of the normalized probability field (how undecided the race is);
-{ix}-V, Σ&nbsp;p&#770;<sub>i</sub>(1−p&#770;<sub>i</sub>) (how much repricing
-today's prices guarantee before the race is settled); and {ix}-RV30/{ix}-RV7,
-the dollar-volume-weighted realized volatility of implied probabilities in
-log-odds space over 30- and 7-day windows (how violently the market is
-repricing right now). Chart volume bars show notional dollars traded per
-period across all candidate contracts — dollar volume, not trade counts,
-because raw tick counts are dominated by sub-penny program-trading churn on
-longshot contracts. {ORDINAL[key]} in CoBOE's political-data family — more
-races to come. CoBOE is an affectionate tribute to Cboe Global Markets and
-to Conrad; it is not affiliated with, endorsed by, or in any way aware of
-Cboe Global Markets, any prediction market, or any candidate. Nothing here
-is investment advice.
+aggregates the full field of candidate contracts into model-free
+information-theoretic readings on a denoised, closed probability simplex
+(closing-window bid-ask midpoints/VWAP, Power devigging for overround, and
+explicit unlisted residual mass for underround): {ix}-E,
+100&thinsp;&middot;&thinsp;(1&minus;e<sup>&minus;H(p&#770;)</sup>), an
+N-invariant Shannon dispersion scale (0&ndash;100, paired with raw entropy
+H in bits and effective field size <sup>1</sup>D&nbsp;=&nbsp;e<sup>H</sup>);
+{ix}-V, 100&thinsp;&middot;&thinsp;(1&minus;&Sigma;&nbsp;p&#770;<sub>i</sub><sup>2</sup>)
+= 100&thinsp;&middot;&thinsp;&Sigma;&nbsp;p&#770;<sub>i</sub>(1&minus;p&#770;<sub>i</sub>),
+the Gini&ndash;Simpson / L2 martingale variance budget still on the table;
+and {ix}-RV30/{ix}-RV7, annualized EWMA Fisher&ndash;Rao geodesic simplex
+velocities in radians/&radic;year over 30- and 7-day spans (how fast the
+entire probability distribution is moving). Daily bars reflect completed
+24-hour America/New_York calendar days; 1D/5D charts and the quote strip
+extend live through the latest tick. Volume bars show symmetric
+minority-side risk dollars traded, min(p,&thinsp;1&minus;p)&thinsp;&middot;&thinsp;count,
+which preserves YES/NO symmetry while filtering sub-penny longshot contract
+churn. {ORDINAL[key]} in CoBOE's political-data family &mdash; more races
+to come. CoBOE is an affectionate tribute to Cboe Global Markets and to
+Conrad; it is not affiliated with, endorsed by, or in any way aware of Cboe
+Global Markets, any prediction market, or any candidate. Nothing here is
+investment advice.
 </div>
 """,
         unsafe_allow_html=True,
@@ -675,13 +696,12 @@ def render_about_panel() -> None:
             "We built this volatility index to explore how much uncertainty exists "
             "on a day-to-day basis in the 2028 U.S. presidential race across the "
             "Democratic primary (D28VIX), the Republican primary (R28VIX), and "
-            "the general election (G28VIX), to the extent that prices transmit "
-            "information, and we can therefore read that information from Kalshi's "
-            "API. No public options data for these markets exist, so we developed a "
-            "simple alternative methodology that fairly and accurately measures "
-            "volatility through model-free dispersion metrics across the full field "
-            "of candidate contracts and dollar-volume-weighted realized repricing "
-            "speed."
+            "the general election (G28VIX), to the extent that prediction-market "
+            "prices aggregate information from Kalshi's trade stream. Because no "
+            "public options chain exists for these contracts, we use a model-free "
+            "information-theoretic methodology grounded in Bregman martingale "
+            "conservation laws across the full probability simplex, paired with "
+            "Fisher–Rao geodesic realized repricing speed."
         )
 
         st.markdown(
@@ -690,18 +710,18 @@ def render_about_panel() -> None:
         )
         st.markdown(
             r"""
-For more information on information theory, please remember your [entropy basics](https://en.wikipedia.org/wiki/Entropy_(information_theory)) - a statistical measure of both uncertainty, and marginal new information when a random outcome occurs.
+For background on information theory, see [Shannon entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) — a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
 
-- **VIX-E:**
-  - **Definition:** VIX-Entropy. Takes the latest market-implied odds for every priced candidate, scales them so they sum to 100%, measures how evenly spread out those odds are across the entire field (normalized Shannon entropy), and places the result on a 0-100 scale (100 = completely wide-open tie across all candidates; 0 = settled on a single winner).
-  - **Why it matters:** Captures total uncertainty in the market. Shannon entropy increases when probability spreads more evenly across contenders or dark horses gain traction; it falls when a frontrunner pulls ahead or when many new outside-odds contracts are listed without attracting much probability mass.
-- **VIX-V:**
-  - **Definition:** Measures how much total price movement (information) still remains mathematically "left to resolve" across the field on a 0 to 100 scale, calculated by summing each candidate's probability times the probability they lose ($100 \times \sum \hat{p}_i(1 - \hat{p}_i)$). Equivalently, it is the percentage chance that two independent draws from the market's odds pick different winners.
-  - **Why it matters:** Because squaring probabilities heavily weights top contenders and nearly ignores low-odds longshots, VIX-V measures how undecided the race is among the serious contenders. It drops sharply whenever a frontrunner builds a commanding lead, and barely moves when minor longshots enter or drift.
-- **RV7 / RV30:**
-  - **Definition:** Measures the realized historical volatility of candidate odds moving day-to-day over the trailing 7 days (RV7) or 30 days (RV30). Daily swings are measured in log-odds (how sharply each candidate's YES-to-NO odds ratio shifted), annualized over a 365-day calendar, and combined across candidates weighted by where real dollar volume traded over the past 30 days.
-  - **Why it matters:** While VIX-E and VIX-V measure how undecided the race is today, RV measures how fast the market is changing its mind (backward-looking). Quiet weeks produce low RV; news shocks, debates, withdrawals, or major polls drive RV higher. When RV7 spikes well above RV30, we can assume a repricing regime has been in effect.
-- **N.B.:** In short, E and V are different signals (correlation only moderate across markets). VIX-E is the spread of the whole distribution relative to its size; VIX-V is how concentrated the serious money is.
+- **VIX-E (Shannon Dispersion):**
+  - **Definition:** Takes the denoised, devigged probability distribution across the field (plus any explicit unlisted-candidate residual), computes unnormalized Shannon entropy $H(\hat{p})$, and maps it onto a 0–100 scale via $100 \times (1 - e^{-H(\hat{p})}) = 100 \times (1 - 1/{}^1D)$, where ${}^1D = e^H = 2^{H_{\text{bits}}}$ is the *effective number of equally likely candidates*. `0` = completely settled on one winner; `50` = a 2-way tie; `90` = a 10-way tie.
+  - **Why it matters:** Captures total field-wide uncertainty without breaking when Kalshi lists dozens of sub-penny longshot contracts. Unlike dividing by $\ln N$, adding 0.1¢ vanity tickers cannot artificially push VIX-E downward.
+- **VIX-V (Gini–Simpson Variance Budget):**
+  - **Definition:** Measures how much total squared probability movement remains mathematically guaranteed before settlement on a 0–100 scale: $100 \times (1 - \sum \hat{p}_i^2) = 100 \times \sum \hat{p}_i(1 - \hat{p}_i) = 100 \times (1 - 1/{}^2D)$, where ${}^2D$ is the effective number of *serious* contenders. Equivalently, it is the percentage chance that two independent draws from the market's odds pick different winners (ceiling $100(1 - 1/N)$ — e.g., 50 in a 2-way tie).
+  - **Why it matters:** Squaring probabilities heavily weights top contenders and nearly ignores tiny longshots. VIX-E and VIX-V share the exact same scale with $\text{VIX-V} \le \text{VIX-E}$ always holding — so the gap $(\text{VIX-E} - \text{VIX-V})$ cleanly isolates how much uncertainty lives in the longshot tail versus the frontrunners.
+- **RV7 / RV30 (Fisher–Rao Realized Velocity):**
+  - **Definition:** Measures how fast the entire probability distribution is moving day-to-day using the Fisher–Rao geodesic step distance on the probability simplex, smoothed with exponential decay (7-day and 30-day spans) and annualized over a 365-day calendar (in radians / $\sqrt{\text{year}}$).
+  - **Why it matters:** While VIX-E and VIX-V measure *how undecided* the race is today (forward-looking level), RV7 and RV30 measure *how fast beliefs have actually been repricing* (backward-looking velocity) — including candidate-for-candidate swaps that leave E and V almost unchanged. Smooth exponential weighting reacts immediately to shocks (debates, withdrawals, major polls) and decays gracefully without rectangular window-cliff artifacts.
+- **N.B.:** Day-to-day changes in E and V move closely together because both summarize the same closed simplex; their *spread* (`E − V`) separates tail breadth from top-tier concentration. By contrast, E/V (uncertainty level) and RV7/RV30 (repricing speed) are genuinely distinct dimensions: a wide-open race can trade calmly, and a lopsided race can experience sharp repricing shocks.
 """
         )
 
@@ -711,31 +731,55 @@ For more information on information theory, please remember your [entropy basics
         )
         st.markdown(
             r"""
-**Methodology and dealing with no options data:** The CBOE VIX extracts model-free 30-day *implied* variance from a strip of S&P 500 options across strikes, $\sigma^2_{\text{VIX}} = \frac{2}{T}\sum_i \frac{\Delta K_i}{K_i^2}e^{rT}Q(K_i) - \frac{1}{T}(F/K_0 - 1)^2$. Kalshi political markets have no options chain, no strike ladder, and no term structure of expiries, only $N$ mutually exclusive binary winner-take-all contracts settling in $\{0,1\}$ at a fixed resolution date (2028-11-07 for primaries; post-inauguration ~2029-01-21 for the general). To preserve the VIX's model-free philosophy without fabricating an options model, we build a continuous daily (and intraday hourly) America/New_York panel of last-traded YES prices $p_{i,t}$ per candidate (forward-filled after a candidate's first trade, since an untraded market stands at its last print), normalize each cross-section into a proper risk-neutral probability distribution $\hat{p}_{i,t} = p_{i,t} / \sum_j p_{j,t}$ (stripping out bid-ask overround or underround), and split "volatility" into two complementary families: **cross-sectional implied uncertainty levels** (VIX-E, VIX-V, forward-looking to resolution) and **historical realized repricing speed** (RV7, RV30, backward-looking over recent days).
+**Methodology — Denoised Probability Field & Closed Simplex:** The CBOE VIX extracts model-free 30-day implied variance from a strip of S&P 500 options across strikes, $\sigma^2_{\text{VIX}} = \frac{2}{T}\sum_i \frac{\Delta K_i}{K_i^2}e^{rT}Q(K_i) - \frac{1}{T}(F/K_0 - 1)^2$. Kalshi political markets have no options strip or term structure of expiries — only mutually exclusive binary winner-take-all contracts settling in $\{0,1\}$ at a fixed date (2028-11-07 for primaries; post-inauguration ~2029-01-21 for the general). To extract clean, model-free probability distributions from raw trades:
 
-- **VIX-E (Normalized Shannon Entropy):**
-  - **Definition:** Computed from the normalized risk-neutral distribution $\hat{p}_t$ over the $N_t$ priced candidates on day $t$:
+1. *Microstructure-denoised closing prices:* Single last-trade prints bounce between YES-ask (`taker_side = "yes"`) and YES-bid (`taker_side = "no"`), which substantially inflates raw close-to-close volatility. For each candidate and completed `America/New_York` calendar day (and each UTC hour for intraday series), we take trades in the final 1-hour closing window before the candidate's last trade and compute the side-balanced bid-ask midpoint $\frac{1}{2}(p_{\text{ask}}^{\text{last}} + p_{\text{bid}}^{\text{last}})$ whenever both sides printed with a valid non-crossed spread, falling back to closing-window VWAP during one-sided news moves. Untraded markets stand at their last denoised price (forward-filled after first trade; settled-NO zero prices are excluded).
+2. *Closed-simplex normalization (Power devigging + unlisted residual):* Let $S_t = \sum_{p_{i,t} > 0} p_{i,t}$ be the raw price sum across active listed candidates.
+   - **Overround ($S_t > 1$):** Because multi-candidate overround concentrates disproportionately in longshots (tick floors and favorite–longshot bias), naive proportional division shrinks favorites too much and leaves tail contracts overweighted. Instead, we apply **Power devigging** — solving for the unique exponent $\gamma_t > 1$ such that $\sum_i p_{i,t}^{\gamma_t} = 1$ and setting $\hat{p}_{i,t} = p_{i,t}^{\gamma_t}$ (preferentially compressing inflated longshot tails).
+   - **Underround ($S_t < 1$):** Kalshi lists no "Other / Field" contract, so $S_t < 1$ reflects genuine probability mass on unlisted candidates (and/or multi-year funding discounting). Rather than scaling listed candidates up and erasing unlisted uncertainty, we keep $\hat{p}_{i,t} = p_{i,t}$ and carry an explicit residual outcome $\hat{p}_{\text{other},t} = 1 - S_t$. By Shannon's grouping axiom, treating unlisted mass as a single residual atom yields an exact model-free lower bound on true entropy, and the mapping $p \mapsto \hat{p}$ is completely continuous across $S_t = 1$.
+3. *Completed NY days & symmetric risk volume:* Daily panels and RV include **completed 24-hour `America/New_York` calendar days only**, preventing incomplete morning sessions from distorting daily volume bars or daily volatility; hourly series (stored internally in UTC to avoid DST ambiguity) and the quote strip stay live through the latest tick. Volume bars report **symmetric minority-side risk dollars**, $\min(p, 1 - p)\cdot\text{count}$, which suppresses sub-penny longshot contract churn while remaining symmetric between YES and NO once any candidate exceeds 50%.
 
-    $$\displaystyle H(\hat{p}_t) = -\sum_{\hat{p}_{i,t} > 0} \hat{p}_{i,t}\ln \hat{p}_{i,t}, \qquad \text{VIX-E}_t = \operatorname{clip}_{[0,100]}\!\left(100 \cdot \frac{H(\hat{p}_t)}{\ln N_t}\right)$$
+**Unifying Framework — Bregman Martingale Conservation:** For any strictly convex potential $\phi(\hat{p})$ on the probability simplex with associated Bregman divergence $B_\phi(q \| p) = \phi(q) - \phi(p) - \langle \nabla\phi(p), q - p\rangle$, a martingale belief process $\hat{p}_t$ terminating at a one-hot winner $e_W$ at time $T$ satisfies the exact path-independent conservation law:
 
-    (Unnormalized entropy in bits, $H(\hat{p}_t)/\ln 2$, is also reported in the readout.)
-  - **Why this model & how changes affect it:** Shannon entropy is the unique additive, model-free measure of expected surprisal $\mathbb{E}_{\hat{p}}[-\ln \hat{p}_{\text{winner}}]$, making it the discrete-outcome analogue of the log-contract payoff replicated by the CBOE VIX option strip. Dividing by maximum entropy $\ln N_t$ keeps the index bounded on $[0,100]$ and comparable as new candidates list over a multi-year cycle. Because $-\hat{p}_i\ln \hat{p}_i$ puts meaningful weight on small probabilities and $N_t$ enters the denominator, VIX-E is sensitive to both tail dispersion and field expansion: spreading mass across mid-tier and tail candidates lifts it, while consolidating onto a favorite (or listing many low-probability longshots that raise $\ln N_t$ faster than $H$) pulls it down.
-- **VIX-V (Gini-Simpson Index / Implied Martingale Variance Budget):**
-  - **Definition:** Computed on the same normalized cross-section $\hat{p}_t$:
+$$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} B_\phi(\hat{p}_s \,\|\, \hat{p}_{s-1}) \;\Big|\; \mathcal{F}_t\right] = \mathbb{E}^{\mathbb{Q}}[\phi(e_W) \mid \mathcal{F}_t] - \phi(\hat{p}_t)$$
 
-    $$\displaystyle \text{VIX-V}_t = \operatorname{clip}_{[0,100]}\!\left(100 \sum_{i=1}^{N_t} \hat{p}_{i,t}(1 - \hat{p}_{i,t})\right) = \operatorname{clip}_{[0,100]}\!\left(100\left(1 - \sum_{i=1}^{N_t} \hat{p}_{i,t}^2\right)\right)$$
+*(Caveat: exact martingale pricing assumes zero net funding/discount wedge over the remaining horizon $T - t$; with a positive shadow discount rate $r > 0$, raw binary prices are slightly discounted submartingales under $\mathbb{Q}$, while forward-normalized probabilities remain martingales under the $T$-forward measure provided the candidate slate is exhaustive.)* Choosing $\phi(\hat{p}) = -H(\hat{p})$ and $\phi(\hat{p}) = \|\hat{p}\|_2^2$ directly generates both implied level indices:
 
-  - **Why this model & how changes affect it:** Under no-arbitrage, each binary contract price $p_i(t)$ is a bounded risk-neutral martingale terminating in $\{0,1\}$, which satisfies the exact path-independent identity $\mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s > t}(\Delta p_{i,s})^2 \mid \mathcal{F}_t\right] = p_{i,t}(1 - p_{i,t})$. Summing across candidates gives the exact **implied total squared probability-movement still on the table before resolution** (and equals $100 \times (1 - \text{HHI})$, the probability two independent draws from $\hat{p}_t$ disagree). Without options, the market implies *how much* total variance remains before election night, though not its *timing* (term structure). Because of the quadratic $\hat{p}_i^2$ term, VIX-V is dominated by top contenders and nearly invariant to 1¢ longshots or field-size ($N_t$) changes; any consolidation at the top of the field moves it directly.
-- **RV7 / RV30 (Dollar-Volume-Weighted Pooled Realized Log-Odds Volatility):**
-  - **Definition:** Daily last prices are clipped to $[0.005, 0.995]$ to prevent boundary singularities and mapped to unbounded log-odds $x_{i,t} = \ln\!\big(p_{i,t}/(1 - p_{i,t})\big) = \ln(\text{YES}_i / \text{NO}_i)$, with daily returns $r_{i,t} = \Delta x_{i,t}$. Each candidate's rolling sample standard deviation over $k \in \{7, 30\}$ calendar days (minimum 4 and 10 observations, respectively) is annualized by $\sqrt{365}$ (Kalshi trades 7 days/week): $\sigma_{i,t}^{(k)} = \operatorname{sd}_k(r_{i,t})\sqrt{365}$. Cross-sectional variance is pooled using trailing 30-day notional dollar-volume shares $w_{i,t}$ (both RV30 and RV7 use the same 30-day dollar-volume weight vector):
+- **VIX-E (Shannon Dispersion Index & KL Conservation Budget):**
+  - **Definition:** Computed from the unnormalized Shannon entropy $H(\hat{p}_t)$ of the closed simplex $\hat{p}_t$:
 
-    $$\displaystyle \text{RV}_{k,t} = \sqrt{\sum_i w_{i,t}\left(\sigma_{i,t}^{(k)}\right)^2}, \qquad w_{i,t} = \frac{DV_{i,t}^{(30)}}{\sum_{j \in \text{valid}} DV_{j,t}^{(30)}}$$
+    $$\displaystyle H(\hat{p}_t) = -\sum_{\hat{p}_{i,t} > 0} \hat{p}_{i,t}\ln \hat{p}_{i,t}, \qquad {}^1D_t = e^{H(\hat{p}_t)} = 2^{H_{\text{bits}}(\hat{p}_t)}, \qquad \text{VIX-E}_t = 100\!\left(1 - e^{-H(\hat{p}_t)}\right) = 100\!\left(1 - \frac{1}{{}^1D_t}\right)$$
+
+    (Unnormalized entropy in bits, $H(\hat{p}_t)/\ln 2$, and the effective field size ${}^1D_t$ are also reported in the readout.)
+  - **Why this model & how changes affect it:** Setting $\phi(\hat{p}) = -H(\hat{p})$ in the Bregman identity yields the exact **KL information conservation law**:
+
+    $$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} D_{\text{KL}}(\hat{p}_s \,\|\, \hat{p}_{s-1}) \;\Big|\; \mathcal{F}_t\right] = H(\hat{p}_t)$$
+
+    Unnormalized $H(\hat{p}_t)$ is therefore the exact expected cumulative KL information arrival remaining before resolution. Mapping $H \mapsto 100(1 - e^{-H})$ keeps VIX-E bounded on $[0, 100)$ without dividing by $\ln N_t$ — making it strictly monotone in $H$, invariant to Kalshi listing new sub-penny contracts, and directly commensurable with VIX-V.
+- **VIX-V (Gini–Simpson Index / L2 Martingale Variance Budget):**
+  - **Definition:** Computed on the same closed simplex $\hat{p}_t$:
+
+    $$\displaystyle {}^2D_t = \frac{1}{\sum_i \hat{p}_{i,t}^2}, \qquad \text{VIX-V}_t = 100\!\left(1 - \sum_i \hat{p}_{i,t}^2\right) = 100\sum_i \hat{p}_{i,t}(1 - \hat{p}_{i,t}) = 100\!\left(1 - \frac{1}{{}^2D_t}\right)$$
+
+  - **Why this model & how changes affect it:** Setting $\phi(\hat{p}) = \|\hat{p}\|_2^2$ in the Bregman identity gives the exact **L2 quadratic-variation budget**:
+
+    $$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} \|\hat{p}_s - \hat{p}_{s-1}\|_2^2 \;\Big|\; \mathcal{F}_t\right] = \sum_i \hat{p}_{i,t}(1 - \hat{p}_{i,t})$$
+
+    This equals the expected sum of squared Euclidean simplex steps remaining before settlement (i.e., the trace of the terminal multinomial covariance matrix, or $100 \times (1 - \text{HHI})$). Note that on $N$ active outcomes its ceiling is $100(1 - 1/N)$ — for instance, a 50/50 two-person race has a maximum VIX-V of `50`, while a 10-way tie reaches `90`. By Jensen's inequality (${}^1D_t \ge {}^2D_t$), **$0 \le \text{VIX-V}_t \le \text{VIX-E}_t < 100$ always holds**, and the non-negative gap $\text{VIX-E}_t - \text{VIX-V}_t$ measures pure tail dispersion beyond the top contenders.
+- **RV7 / RV30 (Annualized EWMA Fisher–Rao Geodesic Simplex Velocity):**
+  - **Definition:** For each consecutive pair of completed NY days on the closed simplex $\hat{p}_t$, compute the exact Fisher–Rao geodesic step distance (in radians):
+
+    $$\displaystyle d_t = 2\arccos\!\left(\operatorname{clip}_{[0,1]}\!\sum_i \sqrt{\hat{p}_{i,t}\,\hat{p}_{i,t-1}}\right) \in [0, \pi]$$
+
+    Squared daily geodesic steps $d_t^2$ are smoothed with an exponentially weighted moving average (zero-mean RMS, spans $k \in \{7, 30\}$ days, minimum 4 and 10 observations) and annualized over a 365-day calendar:
+
+    $$\displaystyle \text{RV}_{k,t} = \sqrt{\operatorname{EWMA}_k(d^2)_t \cdot 365} \qquad [\text{radians}/\sqrt{\text{year}}]$$
 
   - **Why this model & how changes affect it:**
-    1. *Realized, not forward-implied:* Without a short-dated options strip, forward 30-day implied vol cannot be observed; RV7 and RV30 explicitly measure **backward-looking historical realized volatility**, capturing how fast implied probabilities have actually been repricing, with RV7 acting as a VIX9D-style fast indicator ($\text{RV7} \gg \text{RV30}$ signals an acute shock).
-    2. *Log-odds coordinate:* Raw probability $p \in [0,1]$ compresses variance mechanically near 0 and 1. Log-odds $x$ is unbounded, symmetric between YES and NO contracts, and translates back to approximate probability-point moves locally via $\Delta p \approx \hat{p}(1 - \hat{p})\,\sigma\sqrt{\Delta t}$.
-    3. *Dollar-volume weighting and daily sampling:* Weighting pooled variance by trailing 30-day notional dollars, rather than equal weights or trade counts, prevents sub-penny churn on illiquid longshots from dominating the index, while daily close-to-close sampling avoids tick-level bid-ask bounce (trading off pure intraday round-trips).
-- **N.B.:** Technically, VIX-E and VIX-V are distinct Rényi-family summaries of $\hat{p}_t$ (normalized order $q \to 1$ vs. unnormalized order $q = 2$). Across the three markets their level correlation is only moderate to near-zero (D28VIX $\approx 0.60$, R28VIX $\approx 0.48$, G28VIX $\approx -0.02$) because tail dispersion and field-size growth shift E without moving V, while frontrunner consolidation moves both. Likewise, E and V are forward-looking *implied uncertainty levels*, whereas RV7/RV30 are backward-looking *realized repricing speeds*: a wide-open race can trade calmly (high E/V, low RV), and a lopsided race can still experience sharp short-term repricing shocks (low E/V, spiking RV7).
+    1. *Information-geometrically canonical:* By Čencov's theorem, Fisher–Rao is the unique coordinate-invariant Riemannian metric on the probability simplex. For small belief updates, $d_t^2 \approx \sum_i \frac{(\Delta \hat{p}_i)^2}{\hat{p}_i} \approx 2\,D_{\text{KL}}(\hat{p}_t \| \hat{p}_{t-1}) = (2\ln 2)\,D_{\text{KL}}^{\text{bits}}(\hat{p}_t \| \hat{p}_{t-1})$, directly connecting RV to the KL information budget $H(\hat{p}_t)$ ($\text{RV}^2 / (2\ln 2)$ approximates annualized bits/year of belief movement).
+    2. *No sub-penny blow-up or arbitrary clipping:* Unlike univariate log-odds volatility — whose variance explodes as $1/[p(1-p)]^2$ near 0 and requires arbitrary probability clips — Fisher–Rao scales as $(\Delta p)^2/p$, naturally stays well-behaved down to $p = 0$, and jointly respects the simplex constraint $\sum \hat{p}_i = 1$ across all candidates at once.
+    3. *Zero-mean EWMA vs. demeaned rolling windows:* Using zero-mean RMS avoids subtracting genuine multi-day repricing trends (which demeaned sample standard deviation removes), while exponential decay responds immediately to discrete news shocks (such as candidate withdrawals) and decays smoothly without the abrupt day-8 / day-31 cliff artifacts of rectangular rolling windows.
+- **How the four readings work together:** VIX-E and VIX-V are Hill-number transforms of order $q \to 1$ and $q = 2$ on the same closed simplex, so their day-to-day changes move closely together; their difference $(\text{VIX-E} - \text{VIX-V} \ge 0)$ cleanly isolates tail breadth from frontrunner concentration. Meanwhile, E and V are forward-looking *uncertainty levels* (which are invariant to candidate swaps), whereas RV7 and RV30 measure backward-looking *belief-repricing velocity* across the full simplex: a wide-open race can trade quietly (high E/V, low RV), and a candidate swap or withdrawal can drive a sharp RV7 spike even if E and V barely move.
 """
         )
 

@@ -1,5 +1,5 @@
 {
-  "n_trades_total": 3078494,
+  "n_trades_total": 3078916,
   "candidates_seen": [
     "Aaron Ford",
     "Abdul El-Sayed",
@@ -180,5 +180,5 @@
   ],
   "tick_cache_days": 14,
   "hourly_tail_days": 30,
-  "bootstrapped_at": "2026-12-13 15:57:03.781884+00:00"
+  "bootstrapped_at": "2026-12-13 23:36:04.329722+00:00"
 }

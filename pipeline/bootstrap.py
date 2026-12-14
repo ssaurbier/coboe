@@ -1,20 +1,16 @@
-"""Full-history bootstrap for one market (spec 2 §5).
+"""Full-history bootstrap for one market.
 
   .venv/bin/python -m pipeline.bootstrap --market d28vix    # local raw, no network
-  .venv/bin/python -m pipeline.bootstrap --market r28vix     # full API pull (~10–40 min)
+  .venv/bin/python -m pipeline.bootstrap --market r28vix    # local raw/*.parquet or API pull
   .venv/bin/python -m pipeline.bootstrap --market g28vix [--force]
 
-D28VIX bootstraps from the notebook's own raw dump
-(`<EVENT>_all_trades.csv` — the exact rows the parity reference was built
-from) and passes a parity gate against the legacy `kxvix.csv` /
-`db_stats.json` before overwriting anything: the shared pipeline is provably
-the same model (decision tree D3). R28VIX / G28VIX pull from the API with
-resumable per-market checkpoints under `raw/` — safe to kill and re-run.
+Rebuilds the full-history caches and dashboard outputs from local raw files
+when present (unless --force is passed, which re-pulls from the Kalshi API
+with resumable per-market checkpoints under raw/).
 """
 from __future__ import annotations
 
 import argparse
-import json
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -27,6 +23,23 @@ from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, TICK_CACHE_DAYS, Market
 
 
 # ── raw acquisition ──────────────────────────────────────────────────────────
+
+def load_local_raw_checkpoints(m: Market) -> pd.DataFrame | None:
+    """Load full-history trades from local raw/*.parquet checkpoints if present."""
+    if not m.raw_dir.exists():
+        return None
+    ckpts = sorted(m.raw_dir.glob("*.parquet"))
+    if not ckpts:
+        return None
+    frames = [pd.read_parquet(p) for p in ckpts]
+    frames = [f for f in frames if not f.empty]
+    if not frames:
+        return None
+    trades = outputs.standardize_trades(pd.concat(frames, ignore_index=True))
+    trades.to_parquet(m.paths["all_trades_local"])
+    print(f"{m.key}: loaded {len(trades):,} trades from {len(ckpts)} local raw checkpoints")
+    return trades
+
 
 def pull_event_trades(m: Market, force: bool = False) -> pd.DataFrame:
     """Full-history pull for every market under the event, threaded, with
@@ -64,7 +77,8 @@ def pull_event_trades(m: Market, force: bool = False) -> pd.DataFrame:
                          f"re-run to resume: {missing[:5]}{'…' if len(missing) > 5 else ''}")
 
     frames = [pd.read_parquet(m.raw_dir / f"{t}.parquet") for t in tickers]
-    trades = outputs.standardize_trades(pd.concat(frames))
+    frames = [f for f in frames if not f.empty]
+    trades = outputs.standardize_trades(pd.concat(frames, ignore_index=True))
     trades.to_parquet(m.paths["all_trades_local"])
     print(f"TOTAL {len(trades):,} trades · {trades['candidate'].nunique()} candidates"
           f" · {kalshi.rate_report()}")
@@ -75,22 +89,27 @@ def pull_event_trades(m: Market, force: bool = False) -> pd.DataFrame:
 
 def build_state(m: Market, trades: pd.DataFrame) -> dict:
     """Run the whole model on full-history trades → the write_outputs dict."""
-    daily = ix.daily_long(trades)
-    panel_daily, dollars_daily = ix.panels_from_daily(daily)
+    last_completed = ix.last_completed_ny_date(trades.index[-1])
+    tick_ny_dates = trades.index.tz_convert(TZ).normalize().tz_localize(None)
+    trades_completed = trades.loc[tick_ny_dates <= last_completed]
+
+    daily = ix.daily_long(trades_completed)
+    panel_daily, dollars_daily = ix.panels_from_daily(daily, end=last_completed)
     series = ix.daily_series(panel_daily, dollars_daily)
 
-    panel_h = ix.hourly_panel(trades)                 # full-history hourly panel
+    # Full-history UTC hourly panel (extends live through last tick)
+    panel_h = ix.hourly_panel(trades)
     hourly_ev = ix.hourly_e_v(panel_h)
-    vol_daily, vol_hourly = ix.vol_frames(trades)
+    vol_daily, vol_hourly = ix.vol_frames(
+        trades, daily_dates=panel_daily.index, hourly_index=panel_h.index)
 
-    # trims: hourly db files keep only the trailing tail (D9 — the app only
-    # asks for ≤6 days; 30 gives missed-run margin)
+    # Trim hourly db files to trailing 30d in UTC
     cut = cache.hourly_cutoff(hourly_ev.index)
     hourly_ev = hourly_ev.loc[hourly_ev.index >= cut]
     panel_hourly_tail = panel_h.loc[panel_h.index >= cut]
     vol_hourly = vol_hourly.loc[vol_hourly.index >= cut]
 
-    # tick cache: trailing window of raw trades (D8)
+    # Tick cache: trailing window of raw trades (UTC)
     win_start = cache.window_start_date(series.index[-1], first_date=series.index[0])
     tick_cache = trades.loc[trades.index >= cache.ny_midnight_utc(win_start)]
 
@@ -116,85 +135,53 @@ def build_state(m: Market, trades: pd.DataFrame) -> dict:
             "stats": stats, "meta": meta}
 
 
-# ── D28VIX parity gate (spec 2 §7) ───────────────────────────────────────────
+# ── invariant gate ───────────────────────────────────────────────────────────
 
-def parity_gate(m: Market, state: dict) -> None:
-    """Compare a freshly rebuilt D28VIX against the legacy notebook outputs
-    BEFORE write_outputs overwrites them. Raises SystemExit on any mismatch;
-    passing this is the proof that the shared pipeline is the same model."""
-    legacy_csv = m.data_dir / "kxvix.csv"
-    legacy_stats = m.data_dir / "db_stats.json"
-    if not legacy_csv.exists():
-        return                                          # nothing to compare
-    legacy = pd.read_csv(legacy_csv, parse_dates=["date"]).set_index("date")
-    if "KXVIX_E" not in legacy.columns:
-        return           # not the legacy notebook artifact (our own re-run) —
-                         # parity was proven on the first bootstrap; nothing to gate
-    legacy = legacy.rename(columns={"KXVIX_E": "E", "KXVIX_V": "V",
-                                    "KXVIX_RV30": "RV30", "KXVIX_RV7": "RV7"})
-    new = state["series"]
-    if not new.index.equals(legacy.index):
-        raise SystemExit(
-            f"parity FAIL: daily calendars differ — "
-            f"new {new.index[0].date()}..{new.index[-1].date()} vs "
-            f"legacy {legacy.index[0].date()}..{legacy.index[-1].date()}")
+def check_invariants(m: Market, state: dict) -> None:
+    """Verify mathematical invariants before writing outputs."""
+    s = state["series"]
+    E, V = s["E"], s["V"]
+    H_bits = s["entropy_bits"]
+    dl = state["dollars_daily"]
 
-    worst = 0.0
-    for col in ["E", "V", "RV30", "RV7", "entropy_bits", "field_sum_raw"]:
-        a = legacy[col].to_numpy(dtype=float)
-        b = new[col].to_numpy(dtype=float)
-        nan_mismatch = np.isnan(a) != np.isnan(b)
-        if nan_mismatch.any():
-            i = int(np.flatnonzero(nan_mismatch)[0])
-            raise SystemExit(f"parity FAIL on {col} row {i} "
-                             f"({legacy.index[i].date()}): NaN patterns differ")
-        # tolerance, not bitwise: the notebook ran on a different pandas
-        # build — last-bit (1-ULP) rounding differences are the same number
-        bad = ~np.isclose(a, b, rtol=1e-12, atol=1e-12, equal_nan=True)
-        if bad.any():
-            i = int(np.flatnonzero(bad)[0])
-            raise SystemExit(f"parity FAIL on {col} row {i} "
-                             f"({legacy.index[i].date()}): legacy {a[i]!r} vs new {b[i]!r}")
-        worst = max(worst, float(np.nanmax(np.abs(a - b))))
-    if not np.array_equal(legacy["n_priced"].to_numpy(), new["n_priced"].to_numpy()):
-        raise SystemExit("parity FAIL on n_priced")
-    print(f"parity ✓ kxvix.csv — worst |diff| {worst:.2e} across "
-          f"{len(legacy)} days × 7 series")
-
-    if legacy_stats.exists():
-        old, new = json.loads(legacy_stats.read_text()), state["stats"]
-        diffs = {k: (old[k], new[k]) for k in old
-                 if k in new and not _same(old[k], new[k])}
-        if diffs:
-            raise SystemExit(f"parity FAIL on db_stats.json: {diffs}")
-        print(f"parity ✓ db_stats.json — all {len(old)} keys match")
+    if dl.isna().any().any():
+        raise SystemExit(f"invariant FAIL ({m.key}): NaNs in dollars_daily")
+    if not E.dropna().between(0.0, 100.0).all():
+        raise SystemExit(f"invariant FAIL ({m.key}): E out of [0, 100]")
+    if not V.dropna().between(0.0, 100.0).all():
+        raise SystemExit(f"invariant FAIL ({m.key}): V out of [0, 100]")
+    if ((V - E).dropna() > 1e-9).any():
+        raise SystemExit(f"invariant FAIL ({m.key}): V > E violated (Jensen inequality)")
+    expected_E = 100.0 * (1.0 - np.exp(-H_bits * np.log(2.0)))
+    if not np.allclose(E.dropna().to_numpy(), expected_E.dropna().to_numpy(),
+                       rtol=1e-12, atol=1e-12):
+        raise SystemExit(f"invariant FAIL ({m.key}): E != 100*(1 - exp(-H))")
+    if not state["vol_daily"].index.equals(s.index):
+        raise SystemExit(f"invariant FAIL ({m.key}): vol_daily calendar != daily series")
 
 
-def _same(a, b) -> bool:
-    try:
-        return float(a) == float(b)
-    except (TypeError, ValueError):
-        return str(a) == str(b)
-
-
-# ── summary (cell 29, parametrized) ───────────────────────────────────────────
+# ── summary ──────────────────────────────────────────────────────────────────
 
 def print_summary(m: Market, state: dict) -> None:
-    s, st = state["series"], state["stats"]
+    st = state["stats"]
     n = m.index_name
     last_row = state["panel_daily"].iloc[-1]
-    leader = last_row.idxmax()
-    p_lead = float((last_row / last_row.sum())[leader])
+    Pn_last = ix.normalized_field(state["panel_daily"].iloc[[-1]]).iloc[0]
+    named = Pn_last.drop(labels=[ix.OTHER_COL], errors="ignore")
+    leader = named.idxmax()
+    p_lead = float(named[leader])
+    other_m = float(Pn_last.get(ix.OTHER_COL, 0.0))
     print(f"════════ {n} — {m.event_title} ═════════")
-    print(f"  as of {st['last_date']}   ({st['n_trades_total']:,} trades, "
-          f"{st['n_candidates']} candidates)")
-    print(f"  {n}-E    priced-in uncertainty ....... {st['last_value']:5.1f} / 100"
-          f"   ({st['entropy_bits']:.2f} bits)")
-    print(f"  {n}-V    variance still on the table .. {st[f'{n}_V']:5.1f} / 100")
-    print(f"  {n}-RV30 repricing speed (30d) ........ {st[f'{n}_RV30']:5.2f}")
-    print(f"  {n}-RV7  fast reading ................. {st[f'{n}_RV7']:5.2f}")
-    print(f"  frontrunner: {leader}  p̂ = {p_lead:.2f}"
-          f"   ·  {st['n_priced']} candidates priced")
+    print(f"  completed daily through {st['last_date']} · live quote {st['live_date']}"
+          f"  ({st['n_trades_total']:,} trades, {st['n_candidates']} candidates)")
+    print(f"  {n}-E    Shannon dispersion ......... {st['last_value']:5.2f} / 100"
+          f"   ({st['entropy_bits']:.2f} bits · ¹D = {st['eff_field']:.1f})")
+    print(f"  {n}-V    Gini-Simpson (L2 budget) ... {st[f'{n}_V']:5.2f} / 100"
+          f"   (²D = {st['eff_contenders']:.1f})")
+    print(f"  {n}-RV30 Fisher-Rao velocity (30d) .. {st[f'{n}_RV30']:5.2f} rad/√yr")
+    print(f"  {n}-RV7  Fisher-Rao velocity (7d) ... {st[f'{n}_RV7']:5.2f} rad/√yr")
+    print(f"  frontrunner: {leader}  p̂ = {p_lead:.3f}  ·  unlisted residual = {other_m:.3f}"
+          f"  ·  {st['n_priced']} candidates priced")
 
 
 # ── cli ──────────────────────────────────────────────────────────────────────
@@ -204,19 +191,21 @@ def main(argv: list[str] | None = None) -> None:
         description="full-history bootstrap for one CoBOE market")
     ap.add_argument("--market", required=True, choices=sorted(MARKETS))
     ap.add_argument("--force", action="store_true",
-                    help="re-pull raw checkpoints even if present")
+                    help="re-pull raw checkpoints from API even if present locally")
     args = ap.parse_args(argv)
     m = MARKETS[args.market]
 
     local_csv = m.data_dir / f"{m.event_ticker}_all_trades.csv"
-    if local_csv.exists():
-        print(f"{m.key}: using the notebook's local raw dump ({local_csv.name})")
+    if not args.force and local_csv.exists():
+        print(f"{m.key}: using local raw CSV ({local_csv.name})")
         trades = outputs.load_legacy_trades(m)
+    elif not args.force and (local_raw := load_local_raw_checkpoints(m)) is not None:
+        trades = local_raw
     else:
         trades = pull_event_trades(m, force=args.force)
 
     state = build_state(m, trades)
-    parity_gate(m, state)                              # raises before writing
+    check_invariants(m, state)
     outputs.write_outputs(m, state)
     print_summary(m, state)
 

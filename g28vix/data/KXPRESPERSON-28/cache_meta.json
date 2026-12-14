@@ -1,5 +1,5 @@
 {
-  "n_trades_total": 199010,
+  "n_trades_total": 199282,
   "candidates_seen": [
     "Abdul El-Sayed",
     "Abigail Spanberger",
@@ -114,5 +114,5 @@
   ],
   "tick_cache_days": 14,
   "hourly_tail_days": 30,
-  "bootstrapped_at": "2026-12-13 16:06:02.298241+00:00"
+  "bootstrapped_at": "2026-12-13 23:36:57.821350+00:00"
 }

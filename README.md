@@ -14,11 +14,13 @@ shows three indices on one page:
 | **G28VIX** | Next presidential election (person) | Uncertainty of who the next president is — across all parties |
 
 Each index aggregates the full field of candidate contracts on Kalshi
-(every trade price is a risk-neutral probability) into:
-**E** (normalized Shannon entropy — how undecided the race is),
-**V** (Gini–Simpson — how much repricing today's prices guarantee),
-**RV30/RV7** (dollar-volume-weighted realized volatility of implied
-probabilities in log-odds space — how violently the market is repricing).
+into a denoised, closed probability simplex (closing-window bid-ask
+midpoints/VWAP, Power devigging for overround, explicit unlisted residual
+for underround) and reports:
+**E** (`100·(1 − e⁻ᴴ)`, N-invariant Shannon dispersion — how undecided the race is),
+**V** (`100·(1 − Σ p̂ᵢ²)`, Gini–Simpson L2 martingale variance budget),
+**RV30/RV7** (annualized EWMA Fisher–Rao geodesic simplex velocity in rad/√yr —
+how fast the probability distribution is repricing).
 
 The page refreshes **daily, automatically** (GitHub Actions cron ≈ 7am ET →
 commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·

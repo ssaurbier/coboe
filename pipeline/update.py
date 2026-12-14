@@ -1,10 +1,11 @@
-"""Incremental daily refresh (spec 3 §3) — the cron entry point.
+"""Incremental daily refresh — the cron entry point.
 
-Pulls the trailing-window trades for one market (or --all) from the Kalshi
-API, merges them with the committed tick cache, deterministically rebuilds
-every daily and hourly row inside the window, and rewrites the caches +
-app outputs. Idempotent by construction: same input trades → byte-identical
-outputs, so retries, manual runs, and double cron fires are all safe.
+Pulls trailing-window trades for one market (or --all) from the Kalshi API,
+merges them with the committed tick cache, deterministically rebuilds every
+completed daily row and UTC hourly row inside the window, and rewrites caches
++ app outputs. All hourly state stays strictly in UTC (zero DST ambiguity);
+daily series stop at the last completed 24h NY calendar day while hourly
+series and the quote strip stay live through the latest tick.
 
   .venv/bin/python -m pipeline.update                  # all markets, now
   .venv/bin/python -m pipeline.update --market d28vix
@@ -24,10 +25,7 @@ from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, Market
 
 def _traded_before(st: cache.State, markets: pd.DataFrame, m: Market) -> set[str]:
     """Tickers that already have history in the committed cache, so a trailing
-    pull is all they need: the meta's seen-set plus every ticker whose
-    candidate already has a panel column. The panel check is what keeps a
-    missing (or partial) meta from sending the whole event down the
-    full-history path."""
+    pull is all they need."""
     priced = set(st.panel_daily.columns)
     return (set(st.meta.get("traded_tickers", []))
             | {r["ticker"] for r in markets.to_dict("records")
@@ -36,9 +34,8 @@ def _traded_before(st: cache.State, markets: pd.DataFrame, m: Market) -> set[str
 
 def _pull_window(m: Market, markets: pd.DataFrame, min_ts: int,
                  traded_before: set[str]) -> pd.DataFrame:
-    """Trailing-window trades for every listed market, threaded. New tickers
-    (not in `traded_before`) get their FULL history — a newly listed
-    candidate's whole book lands inside the window anyway."""
+    """Trailing-window trades for every listed market, threaded. Newly
+    discovered tickers (not in `traded_before`) get their FULL history."""
     recs = markets.to_dict("records")
     cand = {r["ticker"]: m.candidate_of(r) for r in recs}
     open_map = {r["ticker"]: r.get("open_time") for r in recs}
@@ -46,7 +43,7 @@ def _pull_window(m: Market, markets: pd.DataFrame, min_ts: int,
 
     def one(tkr: str) -> pd.DataFrame:
         if tkr in traded_before:
-            df = kalshi.get_trades_since(tkr, min_ts)
+            df = kalshi.get_trades_since(tkr, min_ts, window_days=m.window_days)
         else:
             df = kalshi.get_all_trades(tkr, open_time=open_map.get(tkr),
                                        window_days=m.window_days)
@@ -66,6 +63,46 @@ def _pull_window(m: Market, markets: pd.DataFrame, min_ts: int,
     return pd.concat(frames) if frames else kalshi._empty_canonical()
 
 
+def _fold_early_new_trades(pre_panel: pd.DataFrame,
+                           pre_dollars: pd.DataFrame,
+                           pre_vol_daily: pd.DataFrame,
+                           early_new: pd.DataFrame,
+                           win_start: pd.Timestamp
+                           ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame]:
+    """Fold trades from newly discovered tickers that predate `win_start` into
+    the frozen pre-window daily state rather than silently dropping them."""
+    if early_new.empty:
+        return pre_panel, pre_dollars, pre_vol_daily
+
+    early_end = win_start - pd.Timedelta(days=1)
+    early_daily = ix.daily_long(early_new)
+    if early_daily.empty:
+        return pre_panel, pre_dollars, pre_vol_daily
+
+    first_early = early_daily.index.get_level_values("date").min()
+    early_start = (min(pre_panel.index[0], first_early)
+                   if not pre_panel.empty else first_early)
+    ep, ed = ix.panels_from_daily(early_daily, start=early_start, end=early_end)
+    dates = ep.index
+
+    # Merge price columns (new tickers get full pre-window ffill; existing stay intact)
+    all_cols = pre_panel.columns.union(ep.columns)
+    merged_panel = pre_panel.reindex(index=dates, columns=all_cols)
+    for col in ep.columns:
+        merged_panel[col] = merged_panel[col].combine_first(ep[col])
+
+    # Add symmetric risk-weighted dollar volume, filling missing entries with 0.0
+    merged_dollars = pre_dollars.reindex(index=dates, columns=all_cols, fill_value=0.0).fillna(0.0)
+    merged_dollars = merged_dollars.add(ed.reindex(index=dates, columns=all_cols, fill_value=0.0), fill_value=0.0)
+
+    # Fold pooled daily volume counts
+    early_vol, _ = ix.vol_frames(early_new, daily_dates=dates)
+    merged_vol = pre_vol_daily.reindex(dates, fill_value=0.0).fillna(0.0)
+    merged_vol = merged_vol.add(early_vol, fill_value=0.0)
+    merged_vol["trades"] = merged_vol["trades"].astype("int64")
+    return merged_panel, merged_dollars, merged_vol
+
+
 def update(m: Market) -> bool:
     """Refresh one market from the API. Returns True if outputs changed."""
     st = cache.load_state(m)                          # bootstrapped state required
@@ -78,69 +115,99 @@ def update(m: Market) -> bool:
     traded_before = _traded_before(st, markets, m)
     pulled = _pull_window(m, markets, min_ts, traded_before)
 
+    # Preserve pre-window history for newly discovered tickers before slicing
+    if not pulled.empty and "market_ticker" in pulled.columns:
+        early_new = pulled.loc[(~pulled["market_ticker"].isin(traded_before))
+                               & (pulled.index < win_ts)]
+    else:
+        early_new = kalshi._empty_canonical()
+
     merged = pd.concat([st.tick_cache, pulled])
     merged = merged.drop_duplicates(subset="trade_id").sort_index()
-    ticks = merged.loc[merged.index >= win_ts]        # the window rebuild basis
+    ticks = merged.loc[merged.index >= win_ts]        # trailing 14d tick cache
     if ticks.empty:
         print(f"{m.key}: no trades in the window — nothing to do")
         return False
 
-    # counters (monotonic: trades are never deleted, only ever added)
+    # Re-standardize merged ticks so symmetric notional_usd / taker_side are uniform
+    ticks = outputs.standardize_trades(ticks)
+
+    # Counters (monotonic: trades are never deleted, only added)
     old_ids = set(st.tick_cache["trade_id"])
-    n_new = len(set(ticks["trade_id"]) - old_ids)
+    new_ids = (set(ticks["trade_id"]) | set(early_new["trade_id"])) - old_ids
+    n_new = len(new_ids)
     n_total = int(st.meta.get("n_trades_total", 0)) + n_new
     candidates_seen = sorted(set(st.meta.get("candidates_seen", []))
                              | set(st.panel_daily.columns)
-                             | set(ticks["candidate"]))
-    traded_tickers = sorted(traded_before | set(ticks["market_ticker"]))
+                             | set(ticks["candidate"])
+                             | set(early_new["candidate"]))
+    traded_tickers = sorted(traded_before
+                            | set(ticks["market_ticker"])
+                            | set(early_new["market_ticker"]))
 
-    # spliced full-history panels: frozen rows before the window + rebuilt rows
-    # inside it (seeded with the carry-in prices) — identical to a full-history
-    # rebuild by construction (spec 3 §3, D8). All frame comparisons happen in
-    # naive New-York wall times (cache.load_state strips tz on load; index.py
-    # builds tz-aware NY frames — strip the rebuilt ones here, localize back
-    # before writing in write_outputs).
-    win_start_ny = win_ts.tz_convert(TZ).tz_localize(None)
-    daily_win = ix.daily_long(ticks)
+    # Pre-window frozen daily state (plus any pre-window history of new tickers)
+    pre_panel = st.panel_daily.loc[st.panel_daily.index < win_start]
+    pre_dollars = st.dollars_daily.loc[st.dollars_daily.index < win_start].fillna(0.0)
+    pre_vol_daily = st.vol_daily.loc[st.vol_daily.index < win_start]
+    pre_panel, pre_dollars, pre_vol_daily = _fold_early_new_trades(
+        pre_panel, pre_dollars, pre_vol_daily, early_new, win_start)
+
+    # Daily panels stop at the latest COMPLETED 24h NY calendar day
+    last_completed = ix.last_completed_ny_date(ticks.index[-1])
     seed_date = win_start - pd.Timedelta(days=1)
-    seed_prices = (st.panel_daily.loc[seed_date]
-                   if seed_date in st.panel_daily.index else None)
-    panel_win, dollars_win = ix.panels_from_daily(daily_win, start=win_start,
-                                                 seed_prices=seed_prices)
-    panel_daily = pd.concat([st.panel_daily.loc[st.panel_daily.index < win_start],
-                             panel_win])
-    dollars_daily = pd.concat(
-        [st.dollars_daily.loc[st.dollars_daily.index < win_start], dollars_win])
+    seed_prices = (pre_panel.loc[seed_date]
+                   if seed_date in pre_panel.index else None)
+
+    tick_ny_dates = ticks.index.tz_convert(TZ).normalize().tz_localize(None)
+    ticks_completed = ticks.loc[tick_ny_dates <= last_completed]
+
+    if last_completed >= win_start:
+        daily_win = ix.daily_long(ticks_completed)
+        panel_win, dollars_win = ix.panels_from_daily(
+            daily_win, start=win_start, end=last_completed,
+            seed_prices=seed_prices)
+        panel_daily = pd.concat([pre_panel, panel_win]).sort_index()
+        dollars_daily = pd.concat([pre_dollars, dollars_win]).sort_index().fillna(0.0)
+        win_dates = panel_win.index
+    else:
+        panel_daily = pre_panel.sort_index()
+        dollars_daily = pre_dollars.sort_index().fillna(0.0)
+        win_dates = pd.DatetimeIndex([], name="date")
+
     series = ix.daily_series(panel_daily, dollars_daily)
 
-    # hourly frames: frozen rows before the window + rebuilt rows in it
-    # (rebuilt frames come back tz-aware NY from index.py — strip to naive NY
-    # to match the loaded cache rows before stitching)
-    panel_h_win = ix.hourly_panel(ticks, seed_prices=seed_prices)
+    # Hourly frames stay strictly in UTC (zero November DST ambiguity!) and
+    # extend live through the latest tick (including today's intraday hours).
+    panel_h_win = ix.hourly_panel(ticks, seed_prices=seed_prices, start_utc=win_ts)
     hourly_ev_win = ix.hourly_e_v(panel_h_win)
-    vol_daily_win, vol_hourly_win = ix.vol_frames(ticks)
-    for frame in (hourly_ev_win, vol_daily_win, vol_hourly_win):
-        frame.index = frame.index.tz_localize(None)
+    vol_daily_win, vol_hourly_win = ix.vol_frames(
+        ticks, daily_dates=win_dates, hourly_index=panel_h_win.index)
 
     hourly_ev = pd.concat(
-        [st.db_hourly.loc[st.db_hourly.index < win_start_ny],
-         hourly_ev_win]).sort_index()
-    hourly_ev = hourly_ev.loc[hourly_ev.index >= cache.hourly_cutoff(hourly_ev.index)]
-    vol_hourly = pd.concat(
-        [st.vol_hourly.loc[st.vol_hourly.index < win_start_ny],
-         vol_hourly_win]).sort_index()
-    vol_hourly = vol_hourly.loc[
-        vol_hourly.index >= cache.hourly_cutoff(vol_hourly.index)]
-    vol_daily = pd.concat(
-        [st.vol_daily.loc[st.vol_daily.index < win_start], vol_daily_win]).sort_index()
-    cut = cache.hourly_cutoff(panel_h_win.index)
-    panel_hourly_tail = panel_h_win.loc[panel_h_win.index >= cut]
+        [st.db_hourly.loc[st.db_hourly.index < win_ts], hourly_ev_win]
+    ).sort_index()
+    cut = cache.hourly_cutoff(hourly_ev.index)
+    hourly_ev = hourly_ev.loc[hourly_ev.index >= cut]
 
-    # hourly db frames are stored tz-aware NY (legacy convention) — localize
-    # the stitched frames back before writing
-    hourly_ev.index = hourly_ev.index.tz_localize(TZ)
-    vol_hourly.index = vol_hourly.index.tz_localize(TZ)
-    vol_daily.index = vol_daily.index.tz_localize(TZ)
+    vol_hourly = pd.concat(
+        [st.vol_hourly.loc[st.vol_hourly.index < win_ts], vol_hourly_win]
+    ).sort_index()
+    vol_hourly = vol_hourly.loc[vol_hourly.index >= cut]
+
+    if not st.panel_hourly_tail.empty:
+        panel_hourly_tail = pd.concat(
+            [st.panel_hourly_tail.loc[st.panel_hourly_tail.index < win_ts],
+             panel_h_win]
+        ).sort_index()
+    else:
+        panel_hourly_tail = panel_h_win
+    panel_hourly_tail = panel_hourly_tail.loc[panel_hourly_tail.index >= cut]
+
+    # Daily pooled volume: naive NY calendar dates aligned 1-to-1 with panel_daily
+    vol_daily = pd.concat([pre_vol_daily, vol_daily_win]).sort_index()
+    vol_daily = vol_daily.reindex(panel_daily.index).fillna(0.0)
+    vol_daily["trades"] = vol_daily["trades"].astype("int64")
+
     stats = outputs.build_stats(
         series, hourly_ev,
         last_tick=ticks.index[-1].tz_convert(TZ),
@@ -161,8 +228,8 @@ def update(m: Market) -> bool:
                               "vol_hourly": vol_hourly,
                               "panel_hourly_tail": panel_hourly_tail,
                               "tick_cache": ticks, "stats": stats, "meta": meta})
-    print(f"{m.key}: {n_new:,} new trades ({n_total:,} total) → as of "
-          f"{stats['last_date']} ({m.index_name}-E {stats['last_value']:.2f})")
+    print(f"{m.key}: {n_new:,} new trades ({n_total:,} total) → daily through "
+          f"{stats['last_date']} · live {m.index_name}-E {stats['last_value']:.2f}")
     return True
 
 

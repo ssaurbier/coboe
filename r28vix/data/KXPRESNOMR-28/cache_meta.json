@@ -1,5 +1,5 @@
 {
-  "n_trades_total": 192623,
+  "n_trades_total": 192806,
   "candidates_seen": [
     "Ben Shapiro",
     "Brandon Gill",
@@ -140,5 +140,5 @@
   ],
   "tick_cache_days": 14,
   "hourly_tail_days": 30,
-  "bootstrapped_at": "2026-12-13 16:04:40.353385+00:00"
+  "bootstrapped_at": "2026-12-13 23:36:31.174145+00:00"
 }

@@ -1,11 +1,8 @@
-"""Pipeline self-checks (spec 2 §7): sanity over the committed caches,
-plus a network-backed idempotency check of the daily update.
+"""Pipeline self-checks: sanity, mathematical invariants, DST safety,
+and a network-backed idempotency check of the daily update.
 
   .venv/bin/python -m pipeline.selfcheck                          # sanity, all
   .venv/bin/python -m pipeline.selfcheck --idempotency --market d28vix
-
-The D28VIX parity test (fresh rebuild vs the notebook's legacy outputs)
-runs automatically inside bootstrap as a write-blocking gate.
 """
 from __future__ import annotations
 
@@ -22,8 +19,8 @@ from .config import MARKETS, REPO_ROOT, TZ, Market
 from .update import update
 
 CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
-                "db_daily", "db_hourly", "db_vol_daily", "db_vol_hourly",
-                "stats", "meta", "panel_hourly_tail"]
+                 "db_daily", "db_hourly", "db_vol_daily", "db_vol_hourly",
+                 "stats", "meta", "panel_hourly_tail"]
 
 
 def _sha(path) -> str:
@@ -40,101 +37,168 @@ def _tracked(path) -> bool:
     return r.returncode != 1       # 1 is git's one definitive "not in the index"
 
 
+def dst_fallback_check() -> list[str]:
+    """Synthetic test verifying UTC hourly storage & splice survive a November
+    America/New_York DST fall-back (duplicate 01:00 local wall-clock hour)
+    without AmbiguousTimeError."""
+    problems: list[str] = []
+    try:
+        idx_a = pd.date_range("2026-10-31 00:00", "2026-11-02 04:00",
+                              freq="1h", tz="UTC")
+        idx_b = pd.date_range("2026-11-01 04:00", "2026-11-03 00:00",
+                              freq="1h", tz="UTC")
+        win_ts = pd.Timestamp("2026-11-01 04:00", tz="UTC")
+        fa = pd.DataFrame({"E": np.linspace(70, 72, len(idx_a))}, index=idx_a)
+        fb = pd.DataFrame({"E": np.linspace(72, 74, len(idx_b))}, index=idx_b)
+        fa = cache._ensure_utc_index(fa)
+        fb = cache._ensure_utc_index(fb)
+        spliced = pd.concat([fa.loc[fa.index < win_ts], fb]).sort_index()
+        if not spliced.index.is_unique or not spliced.index.is_monotonic_increasing:
+            problems.append("DST check: spliced UTC index not unique/monotonic")
+        # Convert to NY display without re-localizing back
+        ny_disp = spliced.index.tz_convert(TZ)
+        if len(ny_disp) != len(spliced):
+            problems.append("DST check: NY tz_convert changed row count")
+    except Exception as e:
+        problems.append(f"DST fall-back check FAILED: {type(e).__name__}: {e}")
+    return problems
+
+
 def sanity(m: Market) -> list[str]:
-    """Value-range / continuity / consistency checks on the committed cache."""
+    """Value-range / continuity / invariant / consistency checks on committed cache."""
     p = m.paths
     problems: list[str] = []
-    missing = [k for k in ["panel_daily", "db_daily", "db_hourly", "db_vol_daily",
-                          "db_vol_hourly", "stats", "tick_cache"]
+    missing = [k for k in ["panel_daily", "dollars_daily", "db_daily", "db_hourly",
+                           "db_vol_daily", "db_vol_hourly", "panel_hourly_tail",
+                           "stats", "tick_cache"]
                if not p[k].exists()]
     if missing:
         return [f"missing cache files: {missing}"]
 
     series = pd.read_parquet(p["db_daily"])
-    E, V = series[f"{m.index_name}_E"], series[f"{m.index_name}_V"]
-    RV = series[f"{m.index_name}_RV30"]
-    n = m.index_name
+    dollars_daily = pd.read_parquet(p["dollars_daily"])
+    vol_daily = pd.read_parquet(p["db_vol_daily"])
+    hourly = pd.read_parquet(p["db_hourly"])
+    vol_hourly = pd.read_parquet(p["db_vol_hourly"])
+    pht = pd.read_parquet(p["panel_hourly_tail"])
+    ticks = pd.read_parquet(p["tick_cache"])
+    stats = json.loads(p["stats"].read_text())
 
-    # calendar continuity
+    n = m.index_name
+    E, V = series[f"{n}_E"], series[f"{n}_V"]
+    RV30, RV7 = series[f"{n}_RV30"], series[f"{n}_RV7"]
+    H_bits = series["entropy_bits"]
+
+    # 1. Calendar continuity & 1-to-1 daily volume alignment
+    if series.index.tz is not None:
+        problems.append("daily index must be naive NY calendar dates")
     if not E.index.is_monotonic_increasing:
         problems.append("daily index not sorted")
     gaps = E.index.to_series().diff().dropna()
     if len(gaps) and (gaps != pd.Timedelta(days=1)).any():
         problems.append(f"daily calendar gaps ({int((gaps != pd.Timedelta(days=1)).sum())} days)")
+    if vol_daily.index.tz is not None:
+        problems.append("db_vol_daily index must be naive NY calendar dates")
+    if not vol_daily.index.equals(series.index):
+        problems.append(f"db_vol_daily calendar mismatch (len {len(vol_daily)} vs {len(series)})")
 
-    # value ranges (NaN allowed only at the head of RV)
-    if not E.dropna().between(0, 100).all():
+    # 2. Zero NaNs in dollars_daily
+    n_dl_nans = int(dollars_daily.isna().to_numpy().sum())
+    if n_dl_nans > 0:
+        problems.append(f"dollars_daily has {n_dl_nans} NaN cells")
+
+    # 3. Value ranges & strict mathematical invariants
+    if not E.dropna().between(0.0, 100.0).all():
         problems.append("E out of [0, 100]")
-    if not V.dropna().between(0, 100).all():
+    if not V.dropna().between(0.0, 100.0).all():
         problems.append("V out of [0, 100]")
-    if (RV.dropna() < 0).any():
-        problems.append("negative RV30")
+    if ((V - E).dropna() > 1e-9).any():
+        problems.append("Jensen invariant violated: V > E")
+    expected_E = 100.0 * (1.0 - np.exp(-H_bits * np.log(2.0)))
+    if not np.allclose(E.dropna().to_numpy(), expected_E.dropna().to_numpy(),
+                       rtol=1e-9, atol=1e-9):
+        problems.append("E != 100*(1 - exp(-H_nats))")
+    if (RV30.dropna() < 0).any() or (RV7.dropna() < 0).any():
+        problems.append("negative RV30 or RV7")
+    if "other_mass" in series.columns and not series["other_mass"].dropna().between(0.0, 1.0).all():
+        problems.append("other_mass out of [0, 1]")
     if len(E) < 30:
         problems.append(f"series suspiciously short ({len(E)} days)")
 
-    # stats ↔ series consistency
-    stats = json.loads(p["stats"].read_text())
-    if stats["last_value"] != round(float(E.dropna().iloc[-1]), 2):
-        problems.append("stats last_value != daily close")
-    if stats["n_priced"] != int(series["n_priced"].iloc[-1]):
-        problems.append("stats n_priced != series n_priced")
+    # 4. Completed-day cutoff: daily series must not include today's incomplete NY day
+    today_ny = pd.Timestamp.now(tz=TZ).normalize().tz_localize(None)
+    if E.index[-1] >= today_ny:
+        problems.append(f"daily series includes incomplete today ({E.index[-1].date()})")
+
+    # 5. UTC hourly alignment & continuity (DST-safe)
+    for label, frame in (("db_hourly", hourly), ("db_vol_hourly", vol_hourly),
+                         ("panel_hourly_tail", pht)):
+        if frame.empty:
+            problems.append(f"{label} empty")
+            continue
+        if frame.index.tz is None or str(frame.index.tz) != "UTC":
+            problems.append(f"{label} index tz is {frame.index.tz}, expected UTC")
+        if not frame.index.is_monotonic_increasing or not frame.index.is_unique:
+            problems.append(f"{label} index not strictly monotonic unique")
+        h_gaps = frame.index.to_series().diff().dropna()
+        if len(h_gaps) and (h_gaps != pd.Timedelta(hours=1)).any():
+            problems.append(f"{label} has {int((h_gaps != pd.Timedelta(hours=1)).sum())} non-1h gaps")
+
+    if not hourly.empty and not vol_hourly.empty and not hourly.index.equals(vol_hourly.index):
+        problems.append(f"db_hourly vs db_vol_hourly index mismatch ({len(hourly)} vs {len(vol_hourly)})")
+    if not hourly.empty and not pht.empty and not hourly.index.equals(pht.index):
+        problems.append(f"db_hourly vs panel_hourly_tail index mismatch ({len(hourly)} vs {len(pht)})")
+
+    # 6. Stats consistency with completed daily + live hourly series
     if stats["last_date"] != str(E.index[-1].date()):
-        problems.append("stats last_date != series last date")
+        problems.append(f"stats last_date {stats['last_date']} != daily last {E.index[-1].date()}")
+    if stats.get("has_live_intraday"):
+        expected_last = round(float(hourly[f"{n}_E"].dropna().iloc[-1]), 2)
+        if stats["last_value"] != expected_last:
+            problems.append(f"stats live last_value {stats['last_value']} != hourly last {expected_last}")
+        if stats["prev_value"] != round(float(E.dropna().iloc[-1]), 2):
+            problems.append("stats prev_value != last completed daily close")
+    else:
+        if stats["last_value"] != round(float(E.dropna().iloc[-1]), 2):
+            problems.append("stats last_value != daily close")
+    if not (stats["low"] - 1e-9 <= stats["last_value"] <= stats["high"] + 1e-9):
+        problems.append(f"stats last_value {stats['last_value']} outside [low={stats['low']}, high={stats['high']}]")
+    if not (stats["low"] - 1e-9 <= stats["open"] <= stats["high"] + 1e-9):
+        problems.append(f"stats open {stats['open']} outside [low={stats['low']}, high={stats['high']}]")
     if stats.get("n_trades_total", 0) <= 0:
         problems.append("stats n_trades_total missing")
 
-    # hourly: non-empty, tz-aware, and the last session closes near the daily
-    hourly = pd.read_parquet(p["db_hourly"])
-    if hourly.empty:
-        problems.append("hourly series empty")
-    else:
-        if hourly.index.tz is None:
-            problems.append("hourly index not tz-aware")
-        last_day = pd.Timestamp(stats["last_date"]).tz_localize(TZ)
-        day_mask = hourly.index.tz_convert(TZ).normalize() == last_day
-        day = hourly.loc[day_mask]
-        if not day.empty:
-            diff = abs(float(day[f"{n}_E"].iloc[-1]) - float(E.dropna().iloc[-1]))
-            if diff > 1.5:
-                problems.append(f"hourly close vs daily close differ by {diff:.2f}")
-        elif pd.Timestamp.now(tz=TZ).date() == last_day.date():
-            problems.append("hourly has no rows for the last session")
-
-    # freshness
-    age = (pd.Timestamp.now(tz=TZ).date() - E.index[-1].date()).days
+    # 7. Freshness
+    age = (today_ny - E.index[-1]).days
     if age > 3:
         problems.append(f"stale: last_date {E.index[-1].date()} is {age}d old")
 
-    # tick cache reaches the last day
-    ticks = pd.read_parquet(p["tick_cache"])
+    # 8. Tick cache checks
     if ticks.empty:
         problems.append("tick cache empty")
     else:
+        if "taker_side" not in ticks.columns:
+            problems.append("tick cache missing taker_side column")
         tick_day = ticks.index[-1].tz_convert(TZ).normalize().tz_localize(None)
-        if tick_day < E.index[-1] - pd.Timedelta(days=1):
-            problems.append("tick cache does not reach the series last day")
+        if tick_day < E.index[-1]:
+            problems.append("tick cache does not reach the series last completed day")
+        if stats["n_trades_total"] < len(ticks):
+            problems.append(f"trade counter reset: n_trades_total "
+                            f"{stats['n_trades_total']:,} < {len(ticks):,} trades "
+                            f"in the tick cache")
 
-    # the cumulative trade count can never sit below the trades still in the
-    # window cache — a count below it was reset (cache_meta.json went missing)
-    if stats["n_trades_total"] < len(ticks):
-        problems.append(f"trade counter reset: n_trades_total "
-                        f"{stats['n_trades_total']:,} < {len(ticks):,} trades "
-                        f"in the tick cache")
-
-    # every cache file must be tracked by git — a fresh clone (the GitHub
-    # Actions runner) has only what is committed
+    # 9. Git tracking check
     untracked = [k for k in CHECKED_FILES
                  if p[k].exists() and not _tracked(p[k])]
     if untracked:
-        problems.append(f"cache files not tracked by git (absent on a fresh "
-                        f"clone): {untracked}")
+        problems.append(f"cache files not tracked by git: {untracked}")
 
     return problems
 
 
 def idempotency(m: Market) -> list[str]:
     """update() twice; the second run must produce byte-identical outputs
-    unless new trades landed mid-check (in which case: indeterminate, rerun)."""
+    unless new trades landed mid-check."""
     problems: list[str] = []
     print(f"── idempotency {m.key}: update → snapshot → update → compare")
     update(m)                                        # first refresh
@@ -145,14 +209,12 @@ def idempotency(m: Market) -> list[str]:
     ticks_b = pd.read_parquet(m.paths["tick_cache"])
 
     if before.get("tick_cache") == after.get("tick_cache"):
-        # no new trades landed between runs → every file must be byte-equal
         diffs = [k for k in before if before[k] != after.get(k)]
         if diffs:
             problems.append(f"NOT byte-stable with identical ticks: {diffs}")
         else:
             print(f"✓ {m.key}: {len(before)} files byte-identical across runs")
     else:
-        # the world moved under the check (new trades landed) — honest verdict
         problems.append(
             f"indeterminate: {len(ticks_b) - len(ticks_a):,} new trades landed "
             f"during the check — rerun when the market is quiet")
@@ -167,11 +229,19 @@ def main(argv: list[str] | None = None) -> None:
     args = ap.parse_args(argv)
 
     keys = ([args.market] if args.market
-             else [k for k in MARKETS if MARKETS[k].paths["panel_daily"].exists()])
+            else [k for k in MARKETS if MARKETS[k].paths["panel_daily"].exists()])
     if not keys:
         raise SystemExit("no bootstrapped markets to check")
 
     bad = {}
+    if not args.idempotency:
+        dst_probs = dst_fallback_check()
+        print(("✓ " if not dst_probs else "✗ ") + "DST fall-back UTC splice check")
+        for prob in dst_probs:
+            print(f"    - {prob}")
+        if dst_probs:
+            bad["dst"] = dst_probs
+
     for k in keys:
         problems = (idempotency(MARKETS[k]) if args.idempotency
                     else sanity(MARKETS[k]))
