@@ -30,7 +30,7 @@ import streamlit as st
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:                 # so `pipeline` is importable
     sys.path.insert(0, str(REPO_ROOT))             # both locally and on Streamlit Cloud
-from pipeline.config import MARKETS, TZ           # noqa: E402
+from pipeline.config import CROSSMARKET_PATHS, MARKETS, TZ   # noqa: E402
 
 # ── CoBOE brand palette (lifted from cboe.com, computed styles) ────────────
 NAVY = "#172142"
@@ -83,6 +83,19 @@ def load_market(key: str):
     return daily, hourly, vol_daily, vol_hourly, stats
 
 
+@st.cache_data(ttl="1h")
+def load_crossmarket():
+    """(daily_df, stats_dict) for cross-market decomposition & electability,
+    or None if not yet built."""
+    if not CROSSMARKET_PATHS["daily"].exists() or not CROSSMARKET_PATHS["stats"].exists():
+        return None
+    df = pd.read_parquet(CROSSMARKET_PATHS["daily"])
+    stats = json.loads(CROSSMARKET_PATHS["stats"].read_text())
+    if df.index.tz is not None:
+        df.index = df.index.tz_convert(TZ).normalize().tz_localize(None)
+    return df, stats
+
+
 def variants(m) -> dict[str, tuple[str, bool]]:
     """Variant menu: display label → (column, has intraday hourly data?)."""
     ix = m.index_name
@@ -91,6 +104,8 @@ def variants(m) -> dict[str, tuple[str, bool]]:
         f"{ix}-V · Gini–Simpson variance budget": (f"{ix}_V", True),
         f"{ix}-RV30 · 30d Fisher-Rao velocity": (f"{ix}_RV30", False),
         f"{ix}-RV7 · 7d Fisher-Rao velocity": (f"{ix}_RV7", False),
+        f"{ix}-T30 · 30d information tempo (× pace)": (f"{ix}_T30", False),
+        f"{ix}-T7 · 7d fast information tempo (× pace)": (f"{ix}_T7", False),
     }
 
 
@@ -277,7 +292,7 @@ div[data-testid="stRadioGroup"] > div { padding: 0 !important; margin: 0 !import
           display: inline-block; }
 
 /* ── variant dropdown ────────────────────────────────────────────────── */
-div[data-testid="stSelectbox"] { max-width: 330px; }
+div[data-testid="stSelectbox"] { max-width: 390px; }
 div[data-testid="stSelectbox"] [role="group"][data-rac] {
     background: #fafbfc !important;
     border: 1px solid #e3e3e3 !important;
@@ -294,22 +309,40 @@ div[data-testid="stSelectbox"] input[type="text"] {
     color: INK_X !important;
 }
 
-/* ── readout + fine print + footer ───────────────────────────────────── */
+/* ── readout + electability table + fine print + footer ──────────────── */
 .readout-title {
     font: 600 16px 'Source Sans 3', sans-serif; color: NAVYTEXT_X;
     margin: 10px 0 6px;
 }
 .readout-grid {
-    display: grid; grid-template-columns: repeat(5, 1fr); gap: 14px 28px;
+    display: grid; grid-template-columns: repeat(6, 1fr); gap: 14px 22px;
     white-space: nowrap;
 }
 .readout-grid > div { display: flex; flex-direction: column; gap: 2px; }
-.readout-grid > div:nth-child(5n) { align-items: flex-end; text-align: right; }
+.readout-grid > div:nth-child(6n) { align-items: flex-end; text-align: right; }
 .readout-grid .rl { font: 400 11px/1.3 'Open Sans', sans-serif; color: #8d93a3; }
 .readout-grid b { font: 600 20px/1.2 Inter, sans-serif; color: INK_X; }
 .readout-note {
     font: 400 12px/1.7 'Open Sans', sans-serif; color: #8d93a3; margin-top: 8px;
 }
+.elect-wrap {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 24px;
+    margin-top: 16px;
+}
+.elect-tbl {
+    width: 100%; border-collapse: collapse;
+    font: 400 12.5px/1.5 'Open Sans', sans-serif; color: INK_X;
+}
+.elect-tbl th {
+    text-align: left; font-weight: 600; color: NAVYTEXT_X;
+    border-bottom: 2px solid GRID_X; padding: 6px 6px 5px;
+    font-size: 11.5px;
+}
+.elect-tbl th.num, .elect-tbl td.num { text-align: right; }
+.elect-tbl td {
+    border-bottom: 1px solid #f0f0f0; padding: 5px 6px;
+}
+.elect-tbl td.hi { font-weight: 600; color: NAVYTEXT_X; }
 .fine {
     font: 400 11.5px/1.65 'Open Sans', sans-serif; color: #666;
     border-top: 1px solid GRID_X; margin-top: 26px; padding-top: 14px;
@@ -533,6 +566,8 @@ def render_market_panel(key: str) -> None:
     vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
     log_scale = scale_choice == "Log"
 
+    is_tempo = variant_col.endswith(("_T30", "_T7"))
+    val_sfx = "×" if is_tempo else ""
     fig = go.Figure()
     fig.add_bar(
         x=vol_s.index, y=vol_s.values, name="Volume ($)",
@@ -547,10 +582,17 @@ def render_market_panel(key: str) -> None:
         line=dict(color=GREEN, width=2), connectgaps=True,
         fill="tozeroy" if not log_scale else None,
         fillcolor="rgba(0,135,29,0.05)",
-        hovertemplate=f"{variant_name} %{{y:.2f}}<extra></extra>",
+        hovertemplate=f"{variant_name} %{{y:.2f}}{val_sfx}<extra></extra>",
     )
+    if is_tempo:
+        fig.add_hline(
+            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
+            annotation_text="1.0× steady-state pace",
+            annotation_position="top left",
+            annotation_font=dict(size=10, color="#666"),
+        )
     fig.add_annotation(
-        x=end_ts, y=end_val, text=f"{end_val:.2f}", showarrow=False,
+        x=end_ts, y=end_val, text=f"{end_val:.2f}{val_sfx}", showarrow=False,
         bgcolor=GREEN, font=dict(color="#fff", size=11), borderpad=3,
         xanchor="right", yanchor="bottom", yshift=14,
     )
@@ -618,6 +660,17 @@ def render_market_panel(key: str) -> None:
                     width="stretch")
 
     # index readout
+    t30_v = S.get(f"{ix}_T30")
+    t7_v = S.get(f"{ix}_T7")
+    t30_str = f"{t30_v:.2f}×" if t30_v is not None else "—"
+    t7_str = f"{t7_v:.2f}×" if t7_v is not None else "—"
+    imp_bd = S.get("implied_bits_day")
+    real_bd = S.get("realized_bits_day_30")
+    days_left = S.get("days_to_resolution")
+    pace_note = (f"<div>information pace: implied {imp_bd:.4f} vs. 30d realized "
+                 f"{real_bd:.4f} bits/day · {days_left:,} days to resolution</div>"
+                 if imp_bd is not None and real_bd is not None and days_left is not None
+                 else "")
     daily_note = (f"completed daily series through {S['last_date']} · "
                   f"live quote {S['live_date']}"
                   if S.get("has_live_intraday")
@@ -628,8 +681,10 @@ def render_market_panel(key: str) -> None:
 <div class="readout-grid">
   <div><span class="rl">{ix}-E · Shannon dispersion</span><b>{S['last_value']:.2f}</b></div>
   <div><span class="rl">{ix}-V · Gini–Simpson (L2)</span><b>{S[f'{ix}_V']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV30 · 30d Fisher-Rao (rad/√yr)</span><b>{S[f'{ix}_RV30']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV7 · 7d Fisher-Rao (rad/√yr)</span><b>{S[f'{ix}_RV7']:.2f}</b></div>
+  <div><span class="rl">{ix}-RV30 · 30d Fisher-Rao</span><b>{S[f'{ix}_RV30']:.2f}</b></div>
+  <div><span class="rl">{ix}-RV7 · 7d Fisher-Rao</span><b>{S[f'{ix}_RV7']:.2f}</b></div>
+  <div><span class="rl">{ix}-T30 · 30d info tempo</span><b>{t30_str}</b></div>
+  <div><span class="rl">{ix}-T7 · 7d info tempo</span><b>{t7_str}</b></div>
   <div><span class="rl">Entropy (bits) · ¹D = {eff_f:.1f}</span><b>{S['entropy_bits']:.2f}</b></div>
   <div><span class="rl">52 Week High</span><b>{S['w52_high']:.2f}</b></div>
   <div><span class="rl">52 Week Low</span><b>{S['w52_low']:.2f}</b></div>
@@ -638,8 +693,8 @@ def render_market_panel(key: str) -> None:
   <div><span class="rl">Candidates priced</span><b>{S['n_priced']}</b></div>
 </div>
 <div class="readout-note">
-  <div>{daily_note}</div>
-  <div>last tick {last_tick} ET</div>
+  <div>{daily_note} · last tick {last_tick} ET</div>
+  {pace_note}
   <div>{S['n_trades_total']:,} trades across {S['n_candidates']} candidate contracts · ¹D = {eff_f:.1f} eff. field · ²D = {eff_c:.1f} eff. contenders</div>
   <div>{m.resolution_note}</div>
 </div>
@@ -658,12 +713,14 @@ H in bits and effective field size <sup>1</sup>D&nbsp;=&nbsp;e<sup>H</sup>);
 {ix}-V, 100&thinsp;&middot;&thinsp;(1&minus;&Sigma;&nbsp;p&#770;<sub>i</sub><sup>2</sup>)
 = 100&thinsp;&middot;&thinsp;&Sigma;&nbsp;p&#770;<sub>i</sub>(1&minus;p&#770;<sub>i</sub>),
 the Gini&ndash;Simpson / L2 martingale variance budget still on the table;
-and {ix}-RV30/{ix}-RV7, annualized EWMA Fisher&ndash;Rao geodesic simplex
-velocities in radians/&radic;year over 30- and 7-day spans (how fast the
-entire probability distribution is moving). Daily bars reflect completed
-24-hour America/New_York calendar days; 1D/5D charts and the quote strip
-extend live through the latest tick. Volume bars show symmetric
-minority-side risk dollars traded, min(p,&thinsp;1&minus;p)&thinsp;&middot;&thinsp;count,
+{ix}-RV30/{ix}-RV7, annualized EWMA Fisher&ndash;Rao geodesic simplex
+velocities in radians/&radic;year over 30- and 7-day spans; and
+{ix}-T30/{ix}-T7, Information Tempo (realized EWMA bits/day divided by
+steady-state implied bits/day H/(T&minus;t), where 1.0&times; is exact
+martingale schedule pace). Daily bars reflect completed 24-hour
+America/New_York calendar days; 1D/5D charts and the quote strip extend
+live through the latest tick. Volume bars show symmetric minority-side
+risk dollars traded, min(p,&thinsp;1&minus;p)&thinsp;&middot;&thinsp;count,
 which preserves YES/NO symmetry while filtering sub-penny longshot contract
 churn. {ORDINAL[key]} in CoBOE's political-data family &mdash; more races
 to come. CoBOE is an affectionate tribute to Cboe Global Markets and to
@@ -686,6 +743,356 @@ RACE_TEXT = {
 ORDINAL = {"d28vix": "D28VIX is the eldest index",
            "r28vix": "R28VIX is the second index",
            "g28vix": "G28VIX is the third index"}
+
+
+# ── cross-market panel (Party vs. Primary decomposition & Electability) ──────
+CM_ZOOMS = ["1m", "3m", "6m", "YTD", "1y", "All"]
+CRIMSON = "#C62828"
+
+
+def _elect_table_html(rows: list[dict], party: str, heading: str) -> str:
+    sub = [r for r in rows if r["party"] == party]
+    body = []
+    for r in sub:
+        cond = f"{r['p_win_given_nom']:.1f}%" if r["p_win_given_nom"] is not None else "—"
+        body.append(
+            f"<tr>"
+            f"<td>{r['candidate']}</td>"
+            f"<td class='num'>{r['p_primary']:.1f}%</td>"
+            f"<td class='num'>{r['p_general']:.1f}%</td>"
+            f"<td class='num hi'>{cond}</td>"
+            f"</tr>"
+        )
+    return (
+        f"<div>"
+        f"<div class='readout-title' style='font-size:14px;margin-top:0'>{heading}</div>"
+        f"<table class='elect-tbl'>"
+        f"<thead><tr><th>Candidate</th><th class='num'>Primary p̂</th>"
+        f"<th class='num'>General p̂</th><th class='num'>P(Pres | Nom)</th></tr></thead>"
+        f"<tbody>{''.join(body)}</tbody>"
+        f"</table></div>"
+    )
+
+
+def render_crossmarket_panel() -> None:
+    data = load_crossmarket()
+    if data is None:
+        st.info("Cross-market indices are pending — run `python -m pipeline.crossmarket` "
+                "once all three markets are bootstrapped.")
+        return
+    df, S = data
+    last_date = df.index[-1]
+
+    chg_cls = "qcard-down" if S["H_2party_change"] < 0 else "qcard-up"
+    st.markdown(
+        f"""
+<div class="h2-name">CoBOE Cross-Market Indices<span class="tkr">X28</span></div>
+<div class="quote-strip">
+  <div class="qcard qcard-last" title="Pure two-party general-election entropy H₂(Dem, Rep) in bits (0 = one-party lock, 1.00 = exact 50/50 toss-up)">
+    <div class="ql">Two-Party H₂:</div>
+    <div class="qv">{S['H_2party']:.3f} b</div>
+  </div>
+  <div class="qcard {chg_cls}" title="1-day change vs. prior completed NY day ({S['prev_date']})">
+    <div class="ql">1D Change:</div>
+    <div class="qv">{S['H_2party_change']:+.3f} ({S['H_2party_change_pct']:+.2f}%)</div>
+  </div>
+  <div class="qstats">
+    <div class="qrow">
+      <div>Party Share of G28: <b>{S['party_share_pct']:.1f}%</b></div>
+      <div>Dem 2-Party: <b>{S['dem_share_2p']:.1f}%</b></div>
+      <div>GOP Elect. KL: <b>{S['elect_kl_rep']:.4f} b</b></div>
+      <div>Dem Elect. KL: <b>{S['elect_kl_dem']:.4f} b</b></div>
+    </div>
+    <div class="qlast">Completed Daily Series Through: <b>{S['last_date']}</b> &middot; {S['n_days']} common days &middot; {S['n_dem_overlap']} Dem / {S['n_rep_overlap']} Rep overlap</div>
+  </div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    zw1, zw2 = st.columns([0.55, 8], gap="small", vertical_alignment="center")
+    with zw1:
+        st.markdown('<span class="zoom-word">Zoom</span>', unsafe_allow_html=True)
+    with zw2:
+        zoom_choice = st.radio("Zoom", CM_ZOOMS, index=5, horizontal=True,
+                               key="zoom_crossmarket", label_visibility="collapsed")
+
+    cm_variants = {
+        "G28-SPLIT · Party vs. Primary entropy decomposition (bits)": "split",
+        "G28-PARTY · Two-party toss-up entropy H₂ (0–1 bit)": "party",
+        "ELECT-KL · Electability divergence (GOP vs. Dem, bits)": "elect",
+        "TEMPO-ALL · Information Tempo across all 3 races (× pace)": "tempo",
+    }
+
+    lw1, lw2, lw3, lw4, lw5 = st.columns([2.7, 1.3, 1.15, 1.0, 1.0],
+                                        gap="small", vertical_alignment="center")
+    with lw1:
+        vlabel = st.selectbox("Cross-market index", list(cm_variants), index=0,
+                              key="variant_crossmarket", label_visibility="collapsed")
+        vmode = cm_variants[vlabel]
+        vname = vlabel.split(" ·")[0]
+
+    spans = {"1m": 30, "3m": 91, "6m": 183, "1y": 365}
+    if zoom_choice == "YTD":
+        start = pd.Timestamp(year=last_date.year, month=1, day=1)
+    elif zoom_choice == "All":
+        start = df.index[0]
+    else:
+        start = last_date - pd.Timedelta(days=spans[zoom_choice])
+    sub = df.loc[df.index >= start]
+    x0, x1 = start, last_date + pd.Timedelta(days=1)
+
+    if vmode == "split":
+        legend_html = (
+            f'<span class="lg"><span class="lg-line" style="background:{NAVY}"></span>Total G28</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Primaries</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Party/Bloc</span>'
+        )
+        export_cols = ["H_total", "H_within", "H_bloc", "H_2party", "party_share_pct"]
+    elif vmode == "party":
+        legend_html = (
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Two-Party H₂</span>'
+            f'<span class="lg"><span class="lg-bar"></span>Pooled Vol ($)</span>'
+        )
+        export_cols = ["H_2party", "dem_share_2p", "p_dem", "p_rep", "p_other"]
+    elif vmode == "elect":
+        legend_html = (
+            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>GOP KL</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Dem KL</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Combined</span>'
+        )
+        export_cols = ["elect_kl_rep", "elect_kl_dem", "elect_kl_comb"]
+    else:
+        legend_html = (
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>D28</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>R28</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>G28</span>'
+        )
+        export_cols = [c for c in ("D28VIX_T30", "R28VIX_T30", "G28VIX_T30") if c in sub.columns]
+
+    with lw2:
+        st.markdown(f'<div class="chart-legend">{legend_html}</div>', unsafe_allow_html=True)
+    with lw3:
+        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0,
+                                horizontal=True, key="scale_crossmarket",
+                                label_visibility="collapsed")
+    with lw4:
+        pass
+    with lw5:
+        st.download_button(
+            "Download ↓", key="dl_crossmarket",
+            data=sub[export_cols].to_csv(),
+            file_name=f"{vname}_{zoom_choice}.csv", mime="text/csv",
+        )
+
+    if sub.empty:
+        st.info(f"No cross-market observations in the selected {zoom_choice} window.")
+        return
+
+    log_scale = scale_choice == "Log"
+    vol_s = sub["vol_dollars"]
+    vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
+    bar_ms = 86400 * 1000 * 0.62
+
+    fig = go.Figure()
+    fig.add_bar(
+        x=vol_s.index, y=vol_s.values, name="Pooled Volume ($)",
+        marker_color=VOL_BAR, marker_opacity=0.4,
+        width=bar_ms, yaxis="y2",
+        hovertemplate="Pooled $%{y:,.0f}<extra></extra>",
+    )
+
+    series_vals = []
+    if vmode == "split":
+        for col, name, color, w in (
+            ("H_total", "Total G28 H", NAVY, 2.2),
+            ("H_within", "Within-Party Primary H(C|Bloc)", GREEN, 2.0),
+            ("H_bloc", "Party / Bloc H(Bloc)", BLUE, 2.0),
+        ):
+            s = sub[col].dropna()
+            series_vals.append(s)
+            fig.add_scatter(
+                x=s.index, y=s.values, name=name, mode="lines",
+                line=dict(color=color, width=w), connectgaps=True,
+                hovertemplate=f"{name}: %{{y:.3f}} bits<extra></extra>",
+            )
+        end_val = float(sub["H_total"].iloc[-1])
+        fig.add_annotation(
+            x=sub.index[-1], y=end_val, text=f"{end_val:.2f} b", showarrow=False,
+            bgcolor=NAVY, font=dict(color="#fff", size=11), borderpad=3,
+            xanchor="right", yanchor="bottom", yshift=10,
+        )
+    elif vmode == "party":
+        s = sub["H_2party"].dropna()
+        series_vals.append(s)
+        dem_pct = sub.loc[s.index, "dem_share_2p"]
+        fig.add_scatter(
+            x=s.index, y=s.values, name="Two-Party H₂", mode="lines",
+            line=dict(color=GREEN, width=2.2), connectgaps=True,
+            fill="tozeroy" if not log_scale else None,
+            fillcolor="rgba(0,135,29,0.05)",
+            customdata=np.stack([dem_pct, 100.0 - dem_pct], axis=-1),
+            hovertemplate="H₂ %{y:.3f} bits (Dem %{customdata[0]:.1f}% / Rep %{customdata[1]:.1f}%)<extra></extra>",
+        )
+        fig.add_hline(
+            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
+            annotation_text="1.00 bit (50/50 toss-up max)",
+            annotation_position="top left",
+            annotation_font=dict(size=10, color="#666"),
+        )
+        end_val = float(s.iloc[-1])
+        fig.add_annotation(
+            x=s.index[-1], y=end_val, text=f"{end_val:.3f} b", showarrow=False,
+            bgcolor=GREEN, font=dict(color="#fff", size=11), borderpad=3,
+            xanchor="right", yanchor="bottom", yshift=10,
+        )
+    elif vmode == "elect":
+        for col, name, color, w in (
+            ("elect_kl_rep", "Republican Electability KL", CRIMSON, 2.2),
+            ("elect_kl_dem", "Democratic Electability KL", BLUE, 2.0),
+            ("elect_kl_comb", "Combined Party-Weighted KL", GREEN, 1.8),
+        ):
+            s = sub[col].dropna()
+            series_vals.append(s)
+            fig.add_scatter(
+                x=s.index, y=s.values, name=name, mode="lines",
+                line=dict(color=color, width=w), connectgaps=True,
+                hovertemplate=f"{name}: %{{y:.4f}} bits<extra></extra>",
+            )
+    else:
+        for col, name, color in (
+            ("D28VIX_T30", "D28VIX-T30", BLUE),
+            ("R28VIX_T30", "R28VIX-T30", CRIMSON),
+            ("G28VIX_T30", "G28VIX-T30", GREEN),
+        ):
+            if col not in sub.columns:
+                continue
+            s = sub[col].dropna()
+            series_vals.append(s)
+            fig.add_scatter(
+                x=s.index, y=s.values, name=name, mode="lines",
+                line=dict(color=color, width=2.0), connectgaps=True,
+                hovertemplate=f"{name}: %{{y:.2f}}× pace<extra></extra>",
+            )
+        fig.add_hline(
+            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
+            annotation_text="1.0× steady-state martingale pace",
+            annotation_position="top left",
+            annotation_font=dict(size=10, color="#666"),
+        )
+
+    fig.add_annotation(
+        x=0.985, xref="paper", y=0.93, yref="paper", text="CoBOE",
+        showarrow=False,
+        font=dict(size=34, color="#DEDEDE", family="Source Sans 3, sans-serif"),
+        xanchor="right",
+    )
+    fig.update_xaxes(
+        range=[x0, x1],
+        showgrid=False, linecolor="#ccc", tickfont=dict(size=11, color="#666"),
+        tickformatstops=[
+            dict(dtickrange=[None, 172800000], value="%H:%M"),
+            dict(dtickrange=[172800000, 7776000000], value="%b %d"),
+            dict(dtickrange=[7776000000, 31536000000000], value="%b %Y"),
+            dict(dtickrange=[31536000000000, None], value="%Y"),
+        ],
+        rangeslider=dict(
+            visible=True, bgcolor=SLIDER_BG, bordercolor=SLIDER_BORDER,
+            thickness=0.085,
+        ),
+    )
+
+    y1_extra, y2_extra = {}, {}
+    if log_scale:
+        all_vals = pd.concat(series_vals) if series_vals else pd.Series(dtype=float)
+        pos_vals = all_vals[all_vals > 0]
+        lo = max(float(pos_vals.min()), 1e-4) if len(pos_vals) else 1e-4
+        hi = max(float(all_vals.max()) if len(all_vals) else lo * 1.1, lo * 1.1)
+        y1_extra = {"range": [np.log10(lo * 0.9), np.log10(hi * 1.08)]}
+        pos_v = vol_s[vol_s > 0]
+        if len(pos_v):
+            y2_extra = {"range": [np.log10(float(pos_v.min()) * 0.7),
+                                  np.log10(float(pos_v.max()) * 1.15)]}
+
+    fig.update_layout(
+        yaxis=dict(
+            side="right", gridcolor=GRID, zeroline=False,
+            tickfont=dict(size=11, color="#666"),
+            ticklabelposition="inside",
+            type="log" if log_scale else "linear", **y1_extra,
+        ),
+        yaxis2=dict(overlaying="y", side="left", showgrid=False, showline=False,
+                    showticklabels=False,
+                    type="log" if log_scale else "linear",
+                    **({"range": [0, vol_cap * 4.5]} if not log_scale else {}),
+                    **y2_extra),
+        height=470, margin=dict(l=10, r=10, t=10, b=10),
+        paper_bgcolor="#fff", plot_bgcolor="#fff",
+        hovermode="x unified", bargap=0, showlegend=False,
+        dragmode="zoom",
+    )
+    st.plotly_chart(fig, config={"displayModeBar": False, "responsive": True},
+                    width="stretch")
+
+    d_t30 = f"{S['D28VIX_T30']:.2f}×" if S.get("D28VIX_T30") is not None else "—"
+    r_t30 = f"{S['R28VIX_T30']:.2f}×" if S.get("R28VIX_T30") is not None else "—"
+    g_t30 = f"{S['G28VIX_T30']:.2f}×" if S.get("G28VIX_T30") is not None else "—"
+
+    st.markdown(
+        f"""
+<div class="readout-title">Cross-Market Index Readout</div>
+<div class="readout-grid">
+  <div><span class="rl">G28 Total Entropy</span><b>{S['H_total']:.2f} b</b></div>
+  <div><span class="rl">Party / Bloc Entropy</span><b>{S['H_bloc']:.2f} b</b></div>
+  <div><span class="rl">Within-Party Primary</span><b>{S['H_within']:.2f} b</b></div>
+  <div><span class="rl">Two-Party H₂ (0–1 b)</span><b>{S['H_2party']:.3f}</b></div>
+  <div><span class="rl">GOP Electability KL</span><b>{S['elect_kl_rep']:.4f}</b></div>
+  <div><span class="rl">Dem Electability KL</span><b>{S['elect_kl_dem']:.4f}</b></div>
+  <div><span class="rl">Party Share of G28</span><b>{S['party_share_pct']:.1f}%</b></div>
+  <div><span class="rl">Dem / Rep 2-Party</span><b>{S['dem_share_2p']:.0f}/{S['rep_share_2p']:.0f}</b></div>
+  <div><span class="rl">Combined Elect. KL</span><b>{S['elect_kl_comb']:.4f}</b></div>
+  <div><span class="rl">D28 Tempo (30d)</span><b>{d_t30}</b></div>
+  <div><span class="rl">R28 Tempo (30d)</span><b>{r_t30}</b></div>
+  <div><span class="rl">G28 Tempo (30d)</span><b>{g_t30}</b></div>
+</div>
+<div class="readout-note">
+  <div>chain-rule identity: H(Winner) {S['H_total']:.3f} b = H(Bloc) {S['H_bloc']:.3f} b + H(Cand | Bloc) {S['H_within']:.3f} b &middot; unlisted G28 residual {S['p_other_pct']:.1f}%</div>
+  <div>within-party G28 entropy: Dem {S['H_c_dem']:.2f} b &middot; Rep {S['H_c_rep']:.2f} b &middot; completed daily series through {S['last_date']}</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    elect_rows = S.get("top_electability") or []
+    if elect_rows:
+        st.markdown(
+            f'<div class="elect-wrap">'
+            f'{_elect_table_html(elect_rows, "Dem", "Top 5 Democrats · Implied General-Election Electability")}'
+            f'{_elect_table_html(elect_rows, "Rep", "Top 5 Republicans · Implied General-Election Electability")}'
+            f'</div>',
+            unsafe_allow_html=True,
+        )
+
+    st.markdown(
+        """
+<div class="fine">
+CoBOE Cross-Market Indices (X28) jointly analyze D28VIX, R28VIX, and G28VIX
+over their synchronized completed-day history without adding external data.
+Because every named G28VIX candidate maps cleanly to a party primary (plus
+the explicit unlisted residual), the exact Chain Rule of Entropy decomposes
+total general-election uncertainty into inter-party/bloc uncertainty plus
+within-party candidate selection uncertainty: H(Winner) = H(Bloc) +
+H(Candidate&thinsp;|&thinsp;Bloc). Electability Divergence computes
+D<sub>KL</sub>(p&#770;<sub>G|Party</sub>&thinsp;||&thinsp;p&#770;<sub>Primary</sub>)
+in bits — zero if every contender in a party carries identical general-election
+win odds, and rising whenever markets price a meaningful electability gap
+between primary frontrunners and challengers (illustrated by implied
+conditional win probabilities P(Pres&thinsp;|&thinsp;Nom) = p&#770;<sub>G</sub>/p&#770;<sub>Primary</sub>
+above). Nothing here is investment advice.
+</div>
+""",
+        unsafe_allow_html=True,
+    )
 
 
 # ── about tab ────────────────────────────────────────────────────────────────
@@ -721,7 +1128,13 @@ For background on information theory, see [Shannon entropy](https://en.wikipedia
 - **RV7 / RV30 (Fisher–Rao Realized Velocity):**
   - **Definition:** Measures how fast the entire probability distribution is moving day-to-day using the Fisher–Rao geodesic step distance on the probability simplex, smoothed with exponential decay (7-day and 30-day spans) and annualized over a 365-day calendar (in radians / $\sqrt{\text{year}}$).
   - **Why it matters:** While VIX-E and VIX-V measure *how undecided* the race is today (forward-looking level), RV7 and RV30 measure *how fast beliefs have actually been repricing* (backward-looking velocity) — including candidate-for-candidate swaps that leave E and V almost unchanged. Smooth exponential weighting reacts immediately to shocks (debates, withdrawals, major polls) and decays gracefully without rectangular window-cliff artifacts.
-- **N.B.:** Day-to-day changes in E and V move closely together because both summarize the same closed simplex; their *spread* (`E − V`) separates tail breadth from top-tier concentration. By contrast, E/V (uncertainty level) and RV7/RV30 (repricing speed) are genuinely distinct dimensions: a wide-open race can trade calmly, and a lopsided race can experience sharp repricing shocks.
+- **T7 / T30 (Information Tempo):**
+  - **Definition:** Realized EWMA information arrival (in bits/day) divided by the steady-state implied pace needed to settle remaining entropy by contract resolution ($H_{\text{bits}} / (T - t)$), reported as a dimensionless multiple (`× pace`).
+  - **Why it matters:** Puts realized speed in context of *how much uncertainty remains* and *how much time is left* (just as options desks compare realized volatility against implied volatility). `1.0×` is exact steady-state martingale pace; values well above `1.0×` reflect active repricing bursts or excess belief churn; values below `1.0×` signal a quiet, "coiled" market waiting for a catalyst.
+- **Cross-Market Indices (X28 Tab — Party vs. Primary & Electability Divergence):**
+  - **Party vs. Primary Split (`G28-SPLIT` / `H₂`):** Uses the exact Chain Rule of Entropy to split `G28VIX` into *two-party general-election uncertainty* versus *within-party primary chaos*.
+  - **Electability Divergence (`ELECT-KL`):** Measures in bits how differently the general-election market ranks each party's candidates relative to that party's primary market — `0` if every contender has equal general-election win odds, and higher when the market prices an "electability gap" between primary frontrunners and challengers.
+- **N.B.:** Day-to-day changes in E and V move closely together because both summarize the same closed simplex; their *spread* (`E − V`) separates tail breadth from top-tier concentration. By contrast, E/V (uncertainty level), RV7/RV30 (repricing speed), T7/T30 (time-normalized pace), and X28 (cross-market structure) capture genuinely distinct dimensions of political information.
 """
         )
 
@@ -779,20 +1192,47 @@ $$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} B_\phi(\hat{p}_s
     1. *Information-geometrically canonical:* By Čencov's theorem, Fisher–Rao is the unique coordinate-invariant Riemannian metric on the probability simplex. For small belief updates, $d_t^2 \approx \sum_i \frac{(\Delta \hat{p}_i)^2}{\hat{p}_i} \approx 2\,D_{\text{KL}}(\hat{p}_t \| \hat{p}_{t-1}) = (2\ln 2)\,D_{\text{KL}}^{\text{bits}}(\hat{p}_t \| \hat{p}_{t-1})$, directly connecting RV to the KL information budget $H(\hat{p}_t)$ ($\text{RV}^2 / (2\ln 2)$ approximates annualized bits/year of belief movement).
     2. *No sub-penny blow-up or arbitrary clipping:* Unlike univariate log-odds volatility — whose variance explodes as $1/[p(1-p)]^2$ near 0 and requires arbitrary probability clips — Fisher–Rao scales as $(\Delta p)^2/p$, naturally stays well-behaved down to $p = 0$, and jointly respects the simplex constraint $\sum \hat{p}_i = 1$ across all candidates at once.
     3. *Zero-mean EWMA vs. demeaned rolling windows:* Using zero-mean RMS avoids subtracting genuine multi-day repricing trends (which demeaned sample standard deviation removes), while exponential decay responds immediately to discrete news shocks (such as candidate withdrawals) and decays smoothly without the abrupt day-8 / day-31 cliff artifacts of rectangular rolling windows.
-- **How the four readings work together:** VIX-E and VIX-V are Hill-number transforms of order $q \to 1$ and $q = 2$ on the same closed simplex, so their day-to-day changes move closely together; their difference $(\text{VIX-E} - \text{VIX-V} \ge 0)$ cleanly isolates tail breadth from frontrunner concentration. Meanwhile, E and V are forward-looking *uncertainty levels* (which are invariant to candidate swaps), whereas RV7 and RV30 measure backward-looking *belief-repricing velocity* across the full simplex: a wide-open race can trade quietly (high E/V, low RV), and a candidate swap or withdrawal can drive a sharp RV7 spike even if E and V barely move.
+- **T7 / T30 (Information Tempo — Realized vs. Implied KL Pace):**
+  - **Definition:** From the Bregman KL conservation law $\mathbb{E}^{\mathbb{Q}}[\sum_{s>t} D_{\text{KL}}^{\text{bits}}(\hat{p}_s \| \hat{p}_{s-1}) \mid \mathcal{F}_t] = H_{\text{bits}}(\hat{p}_t)$, the steady-state implied information arrival pace required to resolve remaining uncertainty by contract resolution date $T$ is $\lambda_{\text{imp},t} = H_{\text{bits}}(\hat{p}_t) / \max((T - t)_{\text{days}}, 1)$ (bits/day). Daily realized belief updates are measured via $I_t = 4\,\text{JSD}_{\text{bits}}(\hat{p}_t, \hat{p}_{t-1})$ — bounded, finite even when new candidates enter from zero, and asymptotically identical to $D_{\text{KL}}^{\text{bits}}(\hat{p}_t \| \hat{p}_{t-1})$ for small steps — and EWMA-smoothed over $k \in \{7, 30\}$ days:
+
+    $$\displaystyle \lambda_{\text{real},k,t} = \operatorname{EWMA}_k\!\left(4\,\text{JSD}_{\text{bits}}(\hat{p}_s, \hat{p}_{s-1})\right)_t, \qquad \text{T}_{k,t} = \frac{\lambda_{\text{real},k,t}}{\lambda_{\text{imp},t}} \qquad [\times\text{ implied pace}]$$
+
+  - **Why this model & how changes affect it:** Tempo turns abstract velocity into a dimensionless **realized-to-implied pace ratio**. Under constant-rate frictionless Bayesian updating, $\mathbb{E}[T] = 1.0\times$; empirical prediction markets routinely trade above $1\times$ during long horizons (reflecting excess belief movement / rumor churn, Augenblick & Rabin 2021) and compress as $(T - t)$ shrinks unless news accelerates proportionally.
+- **Cross-Market Indices (X28 Tab — Hierarchical Decomposition & Electability Divergence):**
+  - **Hierarchical Entropy Decomposition (Chain Rule of Entropy):** Partitioning G28VIX's closed simplex into mutually exclusive blocs $B \in \{\text{Dem}, \text{Rep}, \text{Other}\}$ (where every named G28VIX candidate maps cleanly to either D28VIX or R28VIX, plus the explicit unlisted residual) yields the exact identity:
+
+    $$\displaystyle H(\text{Winner}) = \underbrace{H(P_{\text{Dem}}, P_{\text{Rep}}, P_{\text{Other}})}_{\text{Inter-Party / Bloc Uncertainty } H_{\text{bloc}}} + \underbrace{\sum_{b} P_b\,H(\text{Candidate} \mid b)}_{\text{Within-Party Uncertainty } H_{\text{within}}}$$
+
+    We also track pure two-party toss-up entropy $H_2\!\big(P_{\text{Dem}} / (P_{\text{Dem}} + P_{\text{Rep}})\big) \in [0, 1]$ bit. Over a multi-year cycle, this shows when general-election uncertainty shifts from primary fragmentation ($H_{\text{within}}$) to a tight two-party general election ($H_2 \to 1$).
+  - **Electability Divergence (Cross-Market KL):** By Bayes' theorem, $P(\text{Pres} = i \mid \text{Party}) \propto P(\text{Nom} = i)\cdot P(\text{Win Gen} \mid \text{Nom} = i)$. Comparing G28's conditional distribution within each party against that party's primary distribution over overlapping active candidates yields:
+
+    $$\displaystyle \text{ELECT-KL}_{\text{Party},t} = D_{\text{KL}}^{\text{bits}}\!\left(\hat{p}_{G \mid \text{Party},t} \;\Big\|\; \hat{p}_{\text{Primary},t}\right)$$
+
+    This equals **0 bits** if and only if every contender in that party has identical implied general-election win odds, and rises whenever markets price a wide gap in conditional electability $P(\text{Pres} \mid \text{Nom}) = \hat{p}_{G,i} / \hat{p}_{\text{Primary},i}$ between primary leaders and challengers.
+- **How the readings work together:** VIX-E and VIX-V are Hill-number transforms of order $q \to 1$ and $q = 2$ on the same closed simplex, so their day-to-day changes move closely together; their difference $(\text{VIX-E} - \text{VIX-V} \ge 0)$ cleanly isolates tail breadth from frontrunner concentration. Meanwhile, E and V are forward-looking *uncertainty levels*, RV7 and RV30 measure backward-looking *belief-repricing velocity*, T7 and T30 normalize that speed against *time and uncertainty remaining*, and the Cross-Market tab connects all three races into a single party-versus-primary and electability picture.
 """
         )
 
 
-# ── tabs: About + one per market ─────────────────────────────────────────────
+# ── tabs: About + one per market + Cross-Market ──────────────────────────────
 TAB_LABELS = {key: f"{MARKETS[key].index_name} · {RACE_BLURB[key]}"
               for key in MARKETS}
-about_tab, *market_tabs = st.tabs(["About"] + [TAB_LABELS[key] for key in MARKETS])
+all_tabs = st.tabs(
+    ["About"]
+    + [TAB_LABELS[key] for key in MARKETS]
+    + ["Cross-Market · Party vs. Primary & Electability"]
+)
+about_tab = all_tabs[0]
+market_tabs = all_tabs[1:1 + len(MARKETS)]
+cross_tab = all_tabs[-1]
+
 with about_tab:
     render_about_panel()
 for tab, key in zip(market_tabs, MARKETS):
     with tab:
         render_market_panel(key)
+with cross_tab:
+    render_crossmarket_panel()
 
 
 # ── footer ───────────────────────────────────────────────────────────────────

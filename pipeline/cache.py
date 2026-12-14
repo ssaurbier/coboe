@@ -82,7 +82,8 @@ def load_state(m: Market, required: bool = True) -> State | None:
 
     st = State()
     inv = {f"{m.index_name}_E": "E", f"{m.index_name}_V": "V",
-           f"{m.index_name}_RV30": "RV30", f"{m.index_name}_RV7": "RV7"}
+           f"{m.index_name}_RV30": "RV30", f"{m.index_name}_RV7": "RV7",
+           f"{m.index_name}_T30": "T30", f"{m.index_name}_T7": "T7"}
     st.series = _ensure_naive_ny_date_index(
         pd.read_parquet(p["db_daily"]).rename(columns=inv))
     st.panel_daily = _ensure_naive_ny_date_index(pd.read_parquet(p["panel_daily"]))

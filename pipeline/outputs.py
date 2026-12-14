@@ -22,7 +22,8 @@ CANON_TRADE_COLS = ["market_ticker", "candidate", "probability", "count",
 def rename_map(m: Market) -> dict[str, str]:
     """Generic series columns → the market's index-prefixed columns."""
     return {"E": f"{m.index_name}_E", "V": f"{m.index_name}_V",
-            "RV30": f"{m.index_name}_RV30", "RV7": f"{m.index_name}_RV7"}
+            "RV30": f"{m.index_name}_RV30", "RV7": f"{m.index_name}_RV7",
+            "T30": f"{m.index_name}_T30", "T7": f"{m.index_name}_T7"}
 
 
 def standardize_trades(df: pd.DataFrame) -> pd.DataFrame:
@@ -76,7 +77,8 @@ def build_stats(series: pd.DataFrame,          # generic-column completed daily 
                 last_tick: pd.Timestamp,       # NY-tz last tick
                 n_trades_total: int,
                 n_candidates: int,
-                index_name: str) -> dict:
+                index_name: str,
+                resolution_date: str | None = None) -> dict:
     """Headline quote-strip stats + records + events.
 
     `series` covers completed 24h NY calendar days; `hourly_ev` (UTC-indexed)
@@ -135,6 +137,17 @@ def build_stats(series: pd.DataFrame,          # generic-column completed daily 
     dE = E.diff()
     biggest = dE.abs().idxmax()
 
+    days_left = (max(int((pd.Timestamp(resolution_date).normalize() - last_completed).days), 1)
+                 if resolution_date else None)
+    t30_val = float(series["T30"].iloc[-1]) if "T30" in series.columns and pd.notna(series["T30"].iloc[-1]) else None
+    t7_val = float(series["T7"].iloc[-1]) if "T7" in series.columns and pd.notna(series["T7"].iloc[-1]) else None
+    imp_bd = (float(series["implied_bits_day"].iloc[-1])
+              if "implied_bits_day" in series.columns and pd.notna(series["implied_bits_day"].iloc[-1])
+              else None)
+    real_bd = (float(series["realized_bits_day_30"].iloc[-1])
+               if "realized_bits_day_30" in series.columns and pd.notna(series["realized_bits_day_30"].iloc[-1])
+               else None)
+
     return {
         "last_date": str(last_completed.date()),
         "live_date": str(live_date.date()),
@@ -167,6 +180,11 @@ def build_stats(series: pd.DataFrame,          # generic-column completed daily 
         f"{index_name}_V": round(live_v, 2),
         f"{index_name}_RV30": round(float(series["RV30"].iloc[-1]), 2),
         f"{index_name}_RV7": round(float(series["RV7"].iloc[-1]), 2),
+        f"{index_name}_T30": round(t30_val, 2) if t30_val is not None else None,
+        f"{index_name}_T7": round(t7_val, 2) if t7_val is not None else None,
+        "implied_bits_day": round(imp_bd, 5) if imp_bd is not None else None,
+        "realized_bits_day_30": round(real_bd, 5) if real_bd is not None else None,
+        "days_to_resolution": days_left,
         "entropy_bits": round(live_bits, 2),
         "eff_field": round(live_eff_field, 2),
         "eff_contenders": round(live_eff_cont, 2),

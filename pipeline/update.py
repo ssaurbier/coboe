@@ -17,7 +17,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from . import cache, kalshi
+from . import cache, crossmarket, kalshi
 from . import index as ix
 from . import outputs
 from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, Market
@@ -174,7 +174,8 @@ def update(m: Market) -> bool:
         dollars_daily = pre_dollars.sort_index().fillna(0.0)
         win_dates = pd.DatetimeIndex([], name="date")
 
-    series = ix.daily_series(panel_daily, dollars_daily)
+    series = ix.daily_series(panel_daily, dollars_daily,
+                             resolution_date=m.resolution_date)
 
     # Hourly frames stay strictly in UTC (zero November DST ambiguity!) and
     # extend live through the latest tick (including today's intraday hours).
@@ -213,7 +214,8 @@ def update(m: Market) -> bool:
         last_tick=ticks.index[-1].tz_convert(TZ),
         n_trades_total=n_total,
         n_candidates=len(candidates_seen),
-        index_name=m.index_name)
+        index_name=m.index_name,
+        resolution_date=m.resolution_date)
 
     meta = {"n_trades_total": n_total,
             "candidates_seen": candidates_seen,
@@ -264,6 +266,11 @@ def main(argv: list[str] | None = None) -> None:
         raise SystemExit(f"all markets failed: {failed}")
     if failed:
         print(f"⚠ completed with failures (their data not refreshed): {failed}")
+    # Refresh cross-market decomposition & electability divergence whenever all 3 exist
+    try:
+        crossmarket.build_and_write()
+    except Exception as e:                          # noqa: BLE001
+        print(f"crossmarket: FAILED {type(e).__name__}: {e}")
     print(f"done · {kalshi.rate_report()}")
 
 

@@ -208,6 +208,73 @@ def rv_series(panel: pd.DataFrame, dollars: pd.DataFrame | None = None,
     return rv30, rv7
 
 
+# ── Information Tempo: realized vs. implied KL information pace ──────────────
+
+def jsd_bits_steps(Pn: pd.DataFrame) -> pd.Series:
+    """Daily Jensen-Shannon divergence JSD_bits(p̂_t, p̂_{t−1}) in bits on the
+    closed simplex. Bounded in [0, 1] bit and always finite even when new
+    candidates enter from 0; locally 4·JSD_bits ≈ D_KL_bits(p̂_t || p̂_{t−1})."""
+    valid = Pn.notna().any(axis=1).to_numpy()
+    P = Pn.fillna(0.0).clip(lower=0.0).to_numpy(dtype=float)
+    out = np.full(len(P), np.nan, dtype=float)
+    if len(P) < 2:
+        return pd.Series(out, index=Pn.index, name="jsd_bits")
+
+    p = P[1:]
+    q = P[:-1]
+    pair_ok = valid[1:] & valid[:-1]
+    m = 0.5 * (p + q)
+
+    with np.errstate(divide="ignore", invalid="ignore"):
+        t1 = np.where((p > 0.0) & (m > 0.0), p * np.log2(p / m), 0.0).sum(axis=1)
+        t2 = np.where((q > 0.0) & (m > 0.0), q * np.log2(q / m), 0.0).sum(axis=1)
+    jsd = np.clip(0.5 * (t1 + t2), 0.0, 1.0)
+    out[1:] = np.where(pair_ok, jsd, np.nan)
+    return pd.Series(out, index=Pn.index, name="jsd_bits")
+
+
+def tempo_series(panel: pd.DataFrame,
+                 resolution_date: str | pd.Timestamp | None,
+                 Pn: pd.DataFrame | None = None,
+                 H_bits: pd.Series | None = None
+                 ) -> tuple[pd.Series, pd.Series, pd.Series, pd.Series]:
+    """(*-T30, *-T7, implied_bits_day, realized_bits_day_30):
+
+    Compares realized EWMA belief-updating pace λ_real,k = EWMA_k(4·JSD_bits)
+    (in bits/day, asymptotically matched to daily D_KL_bits) against the
+    steady-state martingale pace required to resolve remaining uncertainty by
+    contract resolution: λ_imp = H_bits(p̂_t) / max((T − t)_days, 1).
+
+    Dimensionless ratio T_k = λ_real,k / λ_imp (× implied pace):
+      1.0× = resolving uncertainty right on schedule;
+      >1.0× = faster-than-implied repricing / excess belief churn;
+      <1.0× = coiled / calmer than remaining uncertainty implies.
+    """
+    if Pn is None or H_bits is None:
+        parts = _level_parts(panel)
+        Pn = parts["Pn"]
+        H_bits = parts["H_bits"]
+
+    if resolution_date is None:
+        nan_s = pd.Series(np.nan, index=panel.index)
+        return nan_s, nan_s, nan_s, nan_s
+
+    res_ts = pd.Timestamp(resolution_date).normalize()
+    days_left = pd.Series(
+        (res_ts - panel.index).days, index=panel.index, dtype=float
+    ).clip(lower=1.0)
+
+    lam_imp = H_bits / days_left
+    kl_daily = 4.0 * jsd_bits_steps(Pn)            # KL-equivalent bits/day
+    lam_real_30 = kl_daily.ewm(span=30, adjust=True, min_periods=10).mean()
+    lam_real_7 = kl_daily.ewm(span=7, adjust=True, min_periods=4).mean()
+
+    denom = lam_imp.where(lam_imp > 1e-12)
+    t30 = lam_real_30 / denom
+    t7 = lam_real_7 / denom
+    return t30, t7, lam_imp, lam_real_30
+
+
 # ── microstructure-denoised closing price aggregation ────────────────────────
 
 def _denoised_bucket_price(df: pd.DataFrame,
@@ -335,17 +402,24 @@ def panels_from_daily(daily: pd.DataFrame,
 
 
 def daily_series(panel: pd.DataFrame,
-                 dollars: pd.DataFrame | None = None) -> pd.DataFrame:
+                 dollars: pd.DataFrame | None = None,
+                 resolution_date: str | pd.Timestamp | None = None
+                 ) -> pd.DataFrame:
     """Full daily index frame (generic column names; outputs renames to the
     market's index name)."""
     parts = _level_parts(panel)
     RV30, RV7 = rv_series(panel, dollars, Pn=parts["Pn"])
+    T30, T7, lam_imp, lam_real_30 = tempo_series(
+        panel, resolution_date=resolution_date,
+        Pn=parts["Pn"], H_bits=parts["H_bits"])
     raw_pos = panel.where(panel > 0.0)
     return pd.DataFrame({
         "E": parts["E"],
         "V": parts["V"],
         "RV30": RV30,
         "RV7": RV7,
+        "T30": T30,
+        "T7": T7,
         "entropy_bits": parts["H_bits"],
         "eff_field": parts["eff_field"],
         "eff_contenders": parts["eff_contenders"],
@@ -353,6 +427,8 @@ def daily_series(panel: pd.DataFrame,
         "field_sum_raw": raw_pos.sum(axis=1),
         "other_mass": parts["other_mass"],
         "devig_gamma": parts["devig_gamma"],
+        "implied_bits_day": lam_imp,
+        "realized_bits_day_30": lam_real_30,
     })
 
 

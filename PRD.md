@@ -68,6 +68,8 @@ with an explicit unlisted residual `1 − Σ pᵢ` when `Σ pᵢ < 1`):
 | `*-V` | `100 · (1 − Σ p̂ᵢ²) = 100 · (1 − 1/²D)` | Gini–Simpson (0–100) — L2 martingale variance budget (`0 ≤ V ≤ E < 100`) |
 | `*-RV30` | `√(EWMA₃₀(d_FR²) · 365)` where `d_FR = 2 arccos(Σ √(p̂_t · p̂_{t−1}))` | 30d annualized Fisher–Rao simplex velocity (rad/√yr) |
 | `*-RV7` | `√(EWMA₇(d_FR²) · 365)` | Fast 7d annualized Fisher–Rao simplex velocity (rad/√yr) |
+| `*-T30` / `*-T7` | `EWMA_k(4·JSD_bits) / (H_bits / (T − t))` | Information Tempo (× steady-state martingale pace to resolution) |
+| `X28` (Cross-Market) | `H(Winner) = H(Bloc) + H(Cand \| Bloc)` & `D_KL(p̂_{G\|Party} \|\| p̂_Primary)` | Party-vs-Primary decomposition & per-party Electability Divergence |
 | `entropy_bits` | `H(p̂) / ln 2` (with effective field `¹D = 2^H`, contenders `²D`) | Raw Shannon entropy in bits — KL martingale information budget |
 | `n_priced` | count of candidates with `p > 0` | Breadth of the active listed field |
 

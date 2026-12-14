@@ -57,6 +57,7 @@ class Market:
     index_name: str           # CoBOE index name ("D28VIX")
     event_title: str          # human-facing title
     resolution_note: str      # fine-print line about resolution
+    resolution_date: str      # ISO YYYY-MM-DD expected contract resolution date
     candidate_of: t.Callable[[t.Mapping[str, t.Any]], str]
     window_days: int = 10     # bootstrap re-split ladder seed for mega-books
 
@@ -94,6 +95,7 @@ MARKETS: dict[str, Market] = {
         index_name="D28VIX",
         event_title="2028 Democratic Presidential Primary",
         resolution_note="contracts resolve 2028-11-07, the day after the 2028 general election",
+        resolution_date="2028-11-07",
         candidate_of=nominee_candidate,
     ),
     "r28vix": Market(
@@ -102,6 +104,7 @@ MARKETS: dict[str, Market] = {
         index_name="R28VIX",
         event_title="2028 Republican Presidential Primary",
         resolution_note="contracts resolve 2028-11-07, the day after the 2028 general election",
+        resolution_date="2028-11-07",
         candidate_of=nominee_candidate,
     ),
     "g28vix": Market(
@@ -110,8 +113,16 @@ MARKETS: dict[str, Market] = {
         index_name="G28VIX",
         event_title="Next Presidential Election",
         resolution_note="contracts resolve after the next inauguration (expected 2029-01-21)",
+        resolution_date="2029-01-21",
         candidate_of=pres_candidate,
     ),
+}
+
+CROSSMARKET_DIR = REPO_ROOT / "crossmarket" / "data"
+CROSSMARKET_PATHS = {
+    "daily": CROSSMARKET_DIR / "db_crossmarket_daily.parquet",
+    "csv":   CROSSMARKET_DIR / "crossmarket.csv",
+    "stats": CROSSMARKET_DIR / "db_crossmarket_stats.json",
 }
 
 

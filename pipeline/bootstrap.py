@@ -95,7 +95,8 @@ def build_state(m: Market, trades: pd.DataFrame) -> dict:
 
     daily = ix.daily_long(trades_completed)
     panel_daily, dollars_daily = ix.panels_from_daily(daily, end=last_completed)
-    series = ix.daily_series(panel_daily, dollars_daily)
+    series = ix.daily_series(panel_daily, dollars_daily,
+                             resolution_date=m.resolution_date)
 
     # Full-history UTC hourly panel (extends live through last tick)
     panel_h = ix.hourly_panel(trades)
@@ -118,7 +119,8 @@ def build_state(m: Market, trades: pd.DataFrame) -> dict:
         last_tick=trades.index[-1].tz_convert(TZ),
         n_trades_total=len(trades),
         n_candidates=int(trades["candidate"].nunique()),
-        index_name=m.index_name)
+        index_name=m.index_name,
+        resolution_date=m.resolution_date)
 
     meta = {
         "n_trades_total": int(len(trades)),
@@ -178,8 +180,10 @@ def print_summary(m: Market, state: dict) -> None:
           f"   ({st['entropy_bits']:.2f} bits · ¹D = {st['eff_field']:.1f})")
     print(f"  {n}-V    Gini-Simpson (L2 budget) ... {st[f'{n}_V']:5.2f} / 100"
           f"   (²D = {st['eff_contenders']:.1f})")
-    print(f"  {n}-RV30 Fisher-Rao velocity (30d) .. {st[f'{n}_RV30']:5.2f} rad/√yr")
-    print(f"  {n}-RV7  Fisher-Rao velocity (7d) ... {st[f'{n}_RV7']:5.2f} rad/√yr")
+    print(f"  {n}-RV30 Fisher-Rao velocity (30d) .. {st[f'{n}_RV30']:5.2f} rad/√yr"
+          f"   (T30 = {st[f'{n}_T30']:.2f}× pace)")
+    print(f"  {n}-RV7  Fisher-Rao velocity (7d) ... {st[f'{n}_RV7']:5.2f} rad/√yr"
+          f"   (T7  = {st[f'{n}_T7']:.2f}× pace)")
     print(f"  frontrunner: {leader}  p̂ = {p_lead:.3f}  ·  unlisted residual = {other_m:.3f}"
           f"  ·  {st['n_priced']} candidates priced")
 

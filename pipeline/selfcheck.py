@@ -15,7 +15,7 @@ import numpy as np
 import pandas as pd
 
 from . import cache
-from .config import MARKETS, REPO_ROOT, TZ, Market
+from .config import CROSSMARKET_PATHS, MARKETS, REPO_ROOT, TZ, Market
 from .update import update
 
 CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
@@ -120,6 +120,11 @@ def sanity(m: Market) -> list[str]:
         problems.append("E != 100*(1 - exp(-H_nats))")
     if (RV30.dropna() < 0).any() or (RV7.dropna() < 0).any():
         problems.append("negative RV30 or RV7")
+    for tcol in (f"{n}_T30", f"{n}_T7"):
+        if tcol not in series.columns:
+            problems.append(f"missing {tcol} column")
+        elif (series[tcol].dropna() < 0).any():
+            problems.append(f"negative {tcol}")
     if "other_mass" in series.columns and not series["other_mass"].dropna().between(0.0, 1.0).all():
         problems.append("other_mass out of [0, 1]")
     if len(E) < 30:
@@ -196,6 +201,36 @@ def sanity(m: Market) -> list[str]:
     return problems
 
 
+def crossmarket_sanity() -> list[str]:
+    """Verify cross-market decomposition & electability invariants."""
+    problems: list[str] = []
+    missing = [k for k, path in CROSSMARKET_PATHS.items() if not path.exists()]
+    if missing:
+        return [f"missing cross-market files: {missing}"]
+    df = pd.read_parquet(CROSSMARKET_PATHS["daily"])
+    stats = json.loads(CROSSMARKET_PATHS["stats"].read_text())
+    if df.empty:
+        return ["cross-market daily frame empty"]
+    if not df.index.is_monotonic_increasing or not df.index.is_unique:
+        problems.append("cross-market index not strictly monotonic unique")
+    # Exact chain-rule identity: H_total == H_bloc + H_within
+    err = (df["H_total"] - (df["H_bloc"] + df["H_within"])).abs().max()
+    if err > 1e-9:
+        problems.append(f"chain-rule identity violated: max |err| = {err:.2e}")
+    if not df["H_2party"].dropna().between(0.0, 1.0 + 1e-9).all():
+        problems.append("H_2party out of [0, 1] bit")
+    for col in ("elect_kl_comb", "elect_kl_dem", "elect_kl_rep"):
+        if (df[col].dropna() < -1e-12).any():
+            problems.append(f"negative {col}")
+    if stats["last_date"] != str(df.index[-1].date()):
+        problems.append("cross-market stats last_date != daily last")
+    untracked = [k for k, path in CROSSMARKET_PATHS.items()
+                 if path.exists() and not _tracked(path)]
+    if untracked:
+        problems.append(f"cross-market files not tracked by git: {untracked}")
+    return problems
+
+
 def idempotency(m: Market) -> list[str]:
     """update() twice; the second run must produce byte-identical outputs
     unless new trades landed mid-check."""
@@ -250,6 +285,13 @@ def main(argv: list[str] | None = None) -> None:
             print(f"    - {prob}")
         if problems:
             bad[k] = problems
+    if not args.idempotency and not args.market:
+        cm_probs = crossmarket_sanity()
+        print(("✓ " if not cm_probs else "✗ ") + "cross-market sanity")
+        for prob in cm_probs:
+            print(f"    - {prob}")
+        if cm_probs:
+            bad["crossmarket"] = cm_probs
     if bad:
         raise SystemExit(f"selfcheck problems: {list(bad)}")
     print("all checks passed")
