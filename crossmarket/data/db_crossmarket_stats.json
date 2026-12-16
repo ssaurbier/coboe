@@ -7,10 +7,10 @@
   "H_2party": 0.941,
   "H_2party_prev": 0.943,
   "H_2party_change": -0.002,
-  "H_2party_change_pct": -0.26,
+  "H_2party_change_pct": -0.21,
   "H_total": 4.522,
-  "H_bloc": 1.211,
-  "H_within": 3.311,
+  "H_bloc": 1.213,
+  "H_within": 3.309,
   "H_c_dem": 3.714,
   "H_c_rep": 3.177,
   "party_share_pct": 26.8,
@@ -20,14 +20,14 @@
   "elect_kl_comb": 0.0401,
   "elect_kl_dem": 0.0122,
   "elect_kl_rep": 0.0902,
-  "elect_kl_comb_prev": 0.0373,
+  "elect_kl_comb_prev": 0.0366,
   "w52_h2_high": 1.0,
   "w52_h2_low": 0.927,
   "w52_elect_high": 0.5014,
   "w52_elect_low": 0.015,
   "D28VIX_T30": 4.2,
-  "R28VIX_T30": 2.44,
-  "G28VIX_T30": 3.26,
+  "R28VIX_T30": 2.43,
+  "G28VIX_T30": 3.25,
   "top_electability": [
     {
       "party": "Dem",
@@ -54,8 +54,8 @@
       "party": "Dem",
       "candidate": "Kamala Harris",
       "p_primary": 6.64,
-      "p_general": 4.45,
-      "p_win_given_nom": 67.0
+      "p_general": 4.4,
+      "p_win_given_nom": 66.3
     },
     {
       "party": "Dem",
