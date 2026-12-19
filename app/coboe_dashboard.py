@@ -30,6 +30,27 @@ import streamlit as st
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:                 # so `pipeline` is importable
     sys.path.insert(0, str(REPO_ROOT))             # both locally and on Streamlit Cloud
+
+
+def _reload_pipeline_if_changed() -> None:
+    """Drop cached `pipeline` modules whenever their source on disk has changed.
+
+    Streamlit re-runs this script when it changes but only re-imports modules
+    that live in the script's own folder (app/). `pipeline/` sits beside it, so
+    after a push Streamlit Cloud would run the new app against the modules it
+    cached from the previous version: `cannot import name 'STANDOFF_PATHS'`.
+    """
+    import pipeline
+    stamp = tuple(sorted((p.name, p.stat().st_mtime_ns, p.stat().st_size)
+                         for p in (REPO_ROOT / "pipeline").glob("*.py")))
+    if getattr(pipeline, "_source_stamp", None) != stamp:
+        for name in [n for n in sys.modules if n == "pipeline" or n.startswith("pipeline.")]:
+            del sys.modules[name]
+        import pipeline
+        pipeline._source_stamp = stamp
+
+
+_reload_pipeline_if_changed()
 from pipeline.config import (CROSSMARKET_PATHS, MARKETS,  # noqa: E402
                              STANDOFF_PATHS, TZ)
 
