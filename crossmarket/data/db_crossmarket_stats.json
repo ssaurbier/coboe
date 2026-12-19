@@ -32,7 +32,7 @@
     {
       "party": "Dem",
       "candidate": "Jon Ossoff",
-      "p_primary": 22.17,
+      "p_primary": 22.18,
       "p_general": 15.5,
       "p_win_given_nom": 69.9
     },
@@ -46,14 +46,14 @@
     {
       "party": "Dem",
       "candidate": "Pete Buttigieg",
-      "p_primary": 8.0,
+      "p_primary": 8.01,
       "p_general": 4.7,
       "p_win_given_nom": 58.7
     },
     {
       "party": "Dem",
       "candidate": "Kamala Harris",
-      "p_primary": 6.08,
+      "p_primary": 6.09,
       "p_general": 4.35,
       "p_win_given_nom": 71.5
     },
@@ -62,7 +62,7 @@
       "candidate": "Josh Shapiro",
       "p_primary": 5.35,
       "p_general": 3.21,
-      "p_win_given_nom": 60.1
+      "p_win_given_nom": 60.0
     },
     {
       "party": "Rep",
