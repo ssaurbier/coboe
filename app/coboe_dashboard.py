@@ -1832,21 +1832,33 @@ These indices combine the three races to answer questions no single race can: ho
             r"""
 The **Vance & Rubio Standoff** tab answers four questions about two separate yes-or-no contracts — *will J.D. Vance announce a 2028 Republican presidential campaign, and will Marco Rubio?* — namely the odds that Vance runs and Rubio doesn't, that Rubio runs and Vance doesn't, that both run, and that neither does. Each contract's own price gives one candidate's odds directly. The hard part is that the two prices do not, on their own, say how the two decisions hang together.
 
-- **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *Intraday* when today's trading is included).
+- **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *Intraday* when today's trading is included). The line under the chart's readout repeats all four as independence would give them.
 
-- **Dependence ρ** is the one ingredient the two prices cannot give you: whether the decisions move together. **0 means independent** — knowing about one tells you nothing about the other. **Above 0** the market moves them the same way (they get in, or sit out, together); **below 0** it is a standoff (one getting in makes the other less likely). It is measured from how the two contracts' prices have moved together day to day, and it is the smallest and least certain number on the tab.
+The chart underneath has five views, chosen from its dropdown; in every one, a dashed extension carries the last completed day to the latest live reading.
 
-- **Independence benchmark and Fréchet bounds** are the two reference points for judging the answers. The *independence benchmark* is what each answer would be if ρ were 0 (both run = P(Vance runs) × P(Rubio runs)). The *Fréchet bounds* are the widest range the two prices alone allow, from a perfect standoff to perfect lockstep. The estimate must sit inside that range; the charts show how much of it the measured dependence rules out.
+- **VRS-OUTCOMES — what are the four odds, and how have they moved?** The default view, and the tab's headline as a history: all four answers — *Vance only, Rubio only, both run, neither runs* — as four lines in percent, each wrapped in its 90% interval. Each day's point combines that day's two prices with the dependence measured up to that day, and the four always add to 100%. **Read it for movement: lines crossing mean probability is shifting between outcomes, and narrowing bands mean the answers are firming up as history accrues.** The bars along the bottom are money traded, weighted the same way as on every other tab.
+
+- **VRS-BOTH — does "both run" hinge on dependence?** A close-up of the one answer that carries all of the dependence — the other three follow from it and the two prices, so one panel is enough to judge it. The navy line is the estimate with its 90% interval. The pale line behind it is the **independence benchmark**, Vance's odds × Rubio's odds: what "both" would be if the decisions had nothing to do with each other. The shaded region is the **Fréchet bounds**, the widest range the two prices alone allow, from a perfect standoff to perfect lockstep. **The estimate must sit inside the shaded region; where it hugs the pale line, dependence barely matters.**
+
+- **VRS-DEP — do the two decisions move together?** This is **dependence ρ**, the one ingredient the two prices cannot give you, plotted day by day from the first day there was enough history to estimate it, with its 90% interval and a dotted line at 0. **0 means independent** — knowing about one tells you nothing about the other. **Above 0** the market moves them the same way (they get in, or sit out, together); **below 0** it is a standoff (one getting in makes the other less likely). It is measured from how the two contracts' prices have moved together day to day, and it is the smallest and least certain number on the tab: **a band straddling the dotted line means no dependence the history can make out.**
+
+- **VRS-FIELD — is this pair like every other pair?** The same ρ line plus a dashed green one: the **field mean**, the average dependence between every pair of candidates in the same "who will run?" event whom the market still treats as undecided. **If the pair tracks the field, the market is pricing Vance and Rubio like any other two candidates; a persistent gap would mean it treats this relationship as special.**
+
+- **VRS-RUN — where do the two odds come from?** The inputs: the two contracts' own prices — the odds that Vance runs and that Rubio runs, in percent — taken straight from the market with nothing to devig, because more than one candidate can run. A short vertical tick marks the closing bid and ask on the days both exist. **Everything else on the tab is built from these two lines and ρ.** It is also the only view that reaches back to the pair's first day of trading: the four answers need 180 days of history before they exist.
+
+The rest of the tab stays the same in every view.
 
 - **The 2×2 today** draws the four outcomes as areas that add up to 100%: the left column is Vance running, with a width equal to his odds, and the bottom part is Rubio running.
 
 - **What dependence could do** plots each answer for every possible ρ from −1 to +1. Where the curves are flat around the estimate, the answers do not hinge on it.
 
-- **Is this pair special?** compares the Vance–Rubio dependence with the dependence between every other pair of contracts in the same Kalshi event. A pair in the middle of the pack is being priced like any other two candidates.
+- **Is this pair special?** compares the Vance–Rubio dependence with the dependence between every other pair of contracts in the same Kalshi event — the field mean behind VRS-FIELD, shown pair by pair. A pair in the middle of the pack is being priced like any other two candidates.
 
 - **The robustness table** recomputes P(both run) under every other reasonable way of measuring dependence — longer horizons, synchronized trading days, the price scale, the field average. If the rows agree, the answer does not rest on one method.
 
 - **Mutual information** is how many bits learning one decision tells you about the other; it is 0 under independence. **P(Rubio runs | Vance runs)** and **P(Rubio runs | Vance doesn't)** are the conditionals behind ρ.
+
+- **The remaining readouts.** **P(both) 52-Week High / Low** are that answer's extremes over the past year, **Joint history** is the number of daily moves behind ρ, and **Days to Jan 1, 2028** counts down to the contracts' deadline.
 """
         )
         _about_h4("Reading the quote strip and readout")
@@ -2005,6 +2017,24 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 
 - *Robustness.* Newey–West long-run correlations (5- and 10-day bandwidth) undo the bid–ask-bounce attenuation of thin closes; 5- and 21-day overlapping innovations, both-traded days only, the price scale and a trailing 180-day window probe horizon and sample. The *field mean* is the average pairwise dependence across every contract in the event traded on ≥ 60 days with an expanding median price in $[0.10,\,0.92]$ (block-bootstrap interval over those pairs), and the pair's percentile rank within it says whether Vance–Rubio is priced like any other pair.
 
+**The five chart views.** Each re-plots the daily table and shares the volume bars (the pair's pooled risk dollars) and the dashed extension to the live reading.
+
+- **VRS-OUTCOMES — the 2×2 as four series.**
+  - *Composition:* the four cells in percent, $100\,P_t(A\cap B^c)$, $100\,P_t(A^c\cap B)$, $100\,P_t(A\cap B)$ and $100\,P_t(A^c\cap B^c)$, each from that day's $M_t,N_t$ and the $\hat\rho_t$ in force, banded by the same cells at the edges of $\hat\rho_t$'s interval; they sum to 100 at every date.
+  - *Purpose:* the answers as a history rather than a snapshot: where probability has moved between cells, and how fast the intervals contract as joint history accrues.
+- **VRS-BOTH — one cell against its two references.**
+  - *Composition:* $100\,P_t(A\cap B)$ with its band, the independence benchmark $100\,M_tN_t$, and the Fréchet envelope $\big[\,100\max(0,\,M_t+N_t-1),\;100\min(M_t,N_t)\,\big]$ as a shaded region.
+  - *Purpose:* $P(A\cap B)$ is the only cell that depends on $\hat\rho$; the other three are it plus a marginal. One panel therefore carries the whole dependence correction — the gap to the benchmark — set against the width of what the marginals alone leave open.
+- **VRS-DEP — the estimate and its precision.**
+  - *Composition:* the expanding $\hat\rho_t$, the probit-innovation correlation over all joint days to $t$ from the 180th, with its Fisher-$z$ band, against the line at 0.
+  - *Purpose:* stability and precision. A drifting $\hat\rho_t$ is a market changing how it prices the pair; the band contracts at roughly $n_t^{-1/2}$, and while it spans 0 the dependence is not distinguishable from none.
+- **VRS-FIELD — the pair against the event.**
+  - *Composition:* $\hat\rho_t$ as above, with the field mean $\bar\rho_t$: the equal-weighted average pairwise probit-innovation correlation over every contract in the event that by $t$ has traded on ≥ 60 days and has an expanding median price in $[0.10,\,0.92]$, each pair needing ≥ 60 paired innovations.
+  - *Purpose:* a benchmark. $\bar\rho_t$ is what dependence between two run decisions looks like in general, so the pair's distance from it is the evidence on whether Vance–Rubio is priced as a special relationship.
+- **VRS-RUN — the marginals.**
+  - *Composition:* $100\,M_t$ and $100\,N_t$, the denoised YES closes (closing-window midpoint or VWAP, forward-filled after first trade), each with a vertical marker spanning the closing bid–ask where one exists, extended to the live tick.
+  - *Purpose:* the inputs, undevigged because the contracts are independent binaries. Every other number on the tab is a function of these two lines and $\hat\rho$, and this is the only view over the full joint history — the cells begin where $\hat\rho$ does.
+
 - *Reading.* $\hat\rho>0$: the market moves the two decisions together; $\hat\rho<0$: a standoff. Mutual information $I(A;B)$ and the conditionals $P(B\mid A)$, $P(B\mid A^c)$ come off the same table. These are thin markets (about three prints a day between the pair; closes are carried forward on untraded days), so dependence is the least precise ingredient on the page — the sensitivity chart gives every answer for any $\hat\rho\in[-1,1]$.
 """
         )
@@ -2015,7 +2045,7 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 
 - *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
 
-- *Standoff cards.* Each of the four answers is shown with its 90% interval and a change labelled **Intraday** (against the last completed close, when the latest tick is from the current day) or **1D** (against the prior close). **Joint history** is the number of daily innovations behind $\hat\rho$, and **Fréchet bounds on P(both)** is the envelope the marginals alone permit.
+- *Standoff cards.* Each of the four answers is shown with its 90% interval and a change labelled **Intraday** (against the last completed close, when the latest tick is from the current day) or **1D** (against the prior close). **Joint history** is the number of daily innovations behind $\hat\rho$, and **Fréchet bounds on P(both)** is the envelope the marginals alone permit. The readout adds the two marginals, **P(both) 52-Week High / Low** (that answer's extremes over the trailing year's closes) and **Days to Jan 1, 2028** (calendar days to the deadline).
 """
         )
 
