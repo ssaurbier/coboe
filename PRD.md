@@ -21,6 +21,7 @@ Kalshi events that define the race:
 | **D28VIX** | 2028 Democratic presidential primary | `KXPRESNOMD-28` | Uncertainty of the Democratic nomination |
 | **R28VIX** | 2028 Republican presidential primary | `KXPRESNOMR-28` | Uncertainty of the Republican nomination |
 | **G28VIX** | Next presidential election (person) | `KXPRESPERSON-28` | Uncertainty of the general-election winner (all parties) |
+| **VRS** | 2028 Republican "will run" contracts (Vance, Rubio) | `KX2028RRUN-28` | Joint odds of the two announcement decisions: both / only Vance / only Rubio / neither |
 
 Each index aggregates the full field of candidate contracts — every trade price
 is a risk-neutral probability — into model-free readings, exactly the way the
@@ -70,6 +71,7 @@ with an explicit unlisted residual `1 − Σ pᵢ` when `Σ pᵢ < 1`):
 | `*-RV7` | `√(EWMA₇(d_FR²) · 365)` | Fast 7d annualized Fisher–Rao simplex velocity (rad/√yr) |
 | `*-T30` / `*-T7` | `EWMA_k(4·JSD_bits) / (H_bits / (T − t))` | Information Tempo (× steady-state martingale pace to resolution) |
 | `X28` (Cross-Market) | `H(Winner) = H(Bloc) + H(Cand \| Bloc)` & `D_KL(p̂_{G\|Party} \|\| p̂_Primary)` | Party-vs-Primary decomposition & per-party Electability Divergence |
+| `VRS` (Standoff) | `P(A∩B) = Φ₂(Φ⁻¹(P_V), Φ⁻¹(P_R); ρ̂)`, `ρ̂` = tetrachoric correlation of the two contracts' daily probit innovations | The 2×2 joint of two non-exclusive "will run" decisions; Fréchet bounds, block-bootstrap 90% intervals, field-level and ten-estimator robustness |
 | `entropy_bits` | `H(p̂) / ln 2` (with effective field `¹D = 2^H`, contenders `²D`) | Raw Shannon entropy in bits — KL martingale information budget |
 | `n_priced` | count of candidates with `p > 0` | Breadth of the active listed field |
 
@@ -128,6 +130,27 @@ close), zoom pills (1D … All), variant dropdown (E / V / RV30 / RV7),
 Linear/Log scale, CSV download, interactive chart with volume bars and
 rangeslider, index readout grid, and per-market fine print.
 [spec 5](specs/tech-spec-5-combined-page.md)
+
+### F6 — Vance & Rubio Standoff tab (VRS)
+A tab to the right of Cross-Market, "Mark's Vance & Rubio Standoff", answering
+four questions with statistically robust, displayed intervals: the odds that
+Vance runs and Rubio doesn't, that Rubio runs and Vance doesn't, that both
+run, and that neither runs ("runs" = announces a 2028 Republican presidential
+campaign before Jan 1, 2028, per Kalshi `KX2028RRUN-28`). The two contracts are
+not mutually exclusive, so their YES prices are marginals with nothing to
+devig; the missing dependence is estimated from the contracts' own history
+(daily probit-scale innovations → tetrachoric ρ̂, seeded circular block
+bootstrap), turned into the 2×2 by a Gaussian copula, bounded by the
+Fréchet–Hoeffding envelope, and stress-tested against nine alternative
+estimators (Newey–West long-run, multi-day horizons, both-traded days, price
+scale, trailing window, field mean across every liquid contract in the
+event). The tab shows four answer cards with 90% intervals, a five-variant
+interactive chart, a readout grid, a 2×2 area chart, a dependence-sensitivity
+chart, a field histogram and the robustness table. Pipeline:
+`pipeline/standoff.py`, refreshed by the same daily cron; outputs and the
+event's full tick cache are committed under `standoff/`; `pipeline.selfcheck`
+verifies the copula identities, the Fréchet envelope, 2×2 bookkeeping,
+determinism and git tracking.
 
 ## 6. Success criteria
 

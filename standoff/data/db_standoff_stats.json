@@ -1,0 +1,199 @@
+{
+  "event_ticker": "KX2028RRUN-28",
+  "event_title": "Who will run for the Republican presidential nomination in 2028?",
+  "rule": "If {candidate} announces a presidential campaign to contest the presidential nomination of the Republican party for the 2028 U.S. presidential election after Issuance and before Jan 1, 2028 (ET), then the market resolves to Yes.",
+  "close_time": "2028-01-01T15:00:00Z",
+  "resolution_date": "2028-01-01",
+  "days_to_deadline": 379,
+  "last_date": "2026-12-18",
+  "prev_date": "2026-12-17",
+  "first_date": "2025-06-11",
+  "has_live_intraday": true,
+  "live_date": "2026-12-19",
+  "last_tick": "2026-12-19 15:46:01.055518-05:00",
+  "n_days": 556,
+  "n_joint_days": 555,
+  "n_both_traded": 207,
+  "conf": 0.9,
+  "a": {
+    "ticker": "KX2028RRUN-28-JVAN",
+    "name": "J.D. Vance",
+    "p": 0.8002,
+    "close": 0.75,
+    "prev": 0.74,
+    "change": 0.0502,
+    "bid": 0.7952,
+    "ask": 0.8052,
+    "n_traded_days": 256,
+    "n_trades": 1640,
+    "w52_high": 0.89,
+    "w52_low": 0.7
+  },
+  "b": {
+    "ticker": "KX2028RRUN-28-MRUB",
+    "name": "Marco Rubio",
+    "p": 0.63,
+    "close": 0.64,
+    "prev": 0.73,
+    "change": -0.01,
+    "bid": 0.625,
+    "ask": 0.635,
+    "n_traded_days": 358,
+    "n_trades": 3116,
+    "w52_high": 0.7755,
+    "w52_low": 0.46
+  },
+  "rho": 0.0493,
+  "rho_se": 0.0298,
+  "rho_lo": 0.0003,
+  "rho_hi": 0.1,
+  "rho_n": 555,
+  "rho_n_eff": 1118.5,
+  "rho_boot": {
+    "B": 2000,
+    "L": 10,
+    "seed": 20280101
+  },
+  "dp_both_per_rho": 0.1071,
+  "outcomes": {
+    "both": {
+      "p": 0.509371,
+      "lo": 0.497032,
+      "hi": 0.521817,
+      "close": 0.485899,
+      "prev": 0.546033,
+      "change": 0.023472,
+      "indep": 0.504126
+    },
+    "a_only": {
+      "p": 0.290829,
+      "lo": 0.279417,
+      "hi": 0.301919,
+      "close": 0.264101,
+      "prev": 0.193967,
+      "change": 0.026728,
+      "indep": 0.296074
+    },
+    "b_only": {
+      "p": 0.120629,
+      "lo": 0.111154,
+      "hi": 0.130016,
+      "close": 0.154101,
+      "prev": 0.183967,
+      "change": -0.033472,
+      "indep": 0.125874
+    },
+    "neither": {
+      "p": 0.079171,
+      "lo": 0.071133,
+      "hi": 0.087715,
+      "close": 0.095899,
+      "prev": 0.076033,
+      "change": -0.016728,
+      "indep": 0.073926
+    }
+  },
+  "frechet": {
+    "both_lo": 0.4302,
+    "both_hi": 0.63
+  },
+  "cond": {
+    "b_given_a": 0.6366,
+    "b_given_not_a": 0.6038,
+    "a_given_b": 0.8085,
+    "a_given_not_b": 0.786
+  },
+  "mi_bits": 0.00053,
+  "yule_q": 0.0348,
+  "field": {
+    "n_pairs": 231,
+    "n_members": 22,
+    "mean": 0.0301,
+    "median": 0.0266,
+    "lo": 0.018,
+    "hi": 0.0417,
+    "q10": -0.0443,
+    "q90": 0.1102,
+    "min": -0.2057,
+    "max": 0.3181,
+    "pair_rho": 0.0493,
+    "pair_in_field": true,
+    "pair_pct_rank": 65.8
+  },
+  "robustness": [
+    {
+      "label": "headline \u00b7 daily probit innovations, full joint history",
+      "rho": 0.0493,
+      "p_both": 0.5094
+    },
+    {
+      "label": "long-run Newey\u2013West, 5-day bandwidth (bounce-robust)",
+      "rho": 0.072,
+      "p_both": 0.5118
+    },
+    {
+      "label": "long-run Newey\u2013West, 10-day bandwidth (bounce-robust)",
+      "rho": 0.0403,
+      "p_both": 0.5084
+    },
+    {
+      "label": "both-traded days only (synchronized prints)",
+      "rho": 0.0765,
+      "p_both": 0.5123
+    },
+    {
+      "label": "price scale (\u00a2) instead of probit scale",
+      "rho": 0.0509,
+      "p_both": 0.5095
+    },
+    {
+      "label": "5-day innovations, overlapping",
+      "rho": 0.0795,
+      "p_both": 0.5126
+    },
+    {
+      "label": "21-day innovations, overlapping",
+      "rho": -0.1325,
+      "p_both": 0.4904
+    },
+    {
+      "label": "trailing 180 days",
+      "rho": 0.0532,
+      "p_both": 0.5098
+    },
+    {
+      "label": "field mean \u00b7 every live contract in the event",
+      "rho": 0.03,
+      "p_both": 0.5073
+    },
+    {
+      "label": "pair \u2219 field blend (50/50)",
+      "rho": 0.0397,
+      "p_both": 0.5083
+    }
+  ],
+  "w52": {
+    "both_high": 0.6392,
+    "both_low": 0.3854,
+    "both_high_date": "2026-12-12",
+    "both_low_date": "2025-12-27"
+  },
+  "all_time": {
+    "both_high": 0.6392,
+    "both_low": 0.3698
+  },
+  "params": {
+    "probit_clip": 0.01,
+    "rho_min_days": 180,
+    "hac_bandwidths": [
+      5,
+      10
+    ],
+    "field_min_traded": 60,
+    "field_min_pair": 60,
+    "field_price_band": [
+      0.1,
+      0.92
+    ]
+  }
+}

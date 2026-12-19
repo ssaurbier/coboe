@@ -30,7 +30,8 @@ import streamlit as st
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:                 # so `pipeline` is importable
     sys.path.insert(0, str(REPO_ROOT))             # both locally and on Streamlit Cloud
-from pipeline.config import CROSSMARKET_PATHS, MARKETS, TZ   # noqa: E402
+from pipeline.config import (CROSSMARKET_PATHS, MARKETS,  # noqa: E402
+                             STANDOFF_PATHS, TZ)
 
 # ── CoBOE brand palette (lifted from cboe.com, computed styles) ────────────
 NAVY = "#172142"
@@ -94,6 +95,21 @@ def load_crossmarket():
     if df.index.tz is not None:
         df.index = df.index.tz_convert(TZ).normalize().tz_localize(None)
     return df, stats
+
+
+@st.cache_data(ttl="1h")
+def load_standoff():
+    """(daily_df, field_pairs, sensitivity_grid, stats_dict) for the Vance–Rubio
+    Standoff, or None if not yet built."""
+    if any(not STANDOFF_PATHS[k].exists() for k in ("daily", "stats", "field", "sens")):
+        return None
+    df = pd.read_parquet(STANDOFF_PATHS["daily"])
+    pairs = pd.read_parquet(STANDOFF_PATHS["field"])
+    sens = pd.read_parquet(STANDOFF_PATHS["sens"])
+    stats = json.loads(STANDOFF_PATHS["stats"].read_text())
+    if df.index.tz is not None:
+        df.index = df.index.tz_convert(TZ).normalize().tz_localize(None)
+    return df, pairs, sens, stats
 
 
 def variants(m) -> dict[str, tuple[str, bool]]:
@@ -381,6 +397,47 @@ div[data-testid="stSelectbox"] input[type="text"] {
 .st-key-about_panel a { color: BLUE_X; text-decoration: none; }
 .st-key-about_panel a:hover { text-decoration: underline; }
 .st-key-about_panel .katex-display { margin: 10px 0; overflow-x: auto; }
+
+/* ── standoff tab: answer strip + small-chart titles ──────────────────── */
+.ans-strip { display: flex; flex-wrap: wrap; gap: 12px; margin: 0 0 10px; }
+.acard {
+    flex: 1 1 215px; min-width: 0; box-sizing: border-box; padding: 9px 14px 8px;
+    border-radius: 4px; background: #F5F6F8; border: 1px solid GRID_X;
+    border-top: 3px solid var(--c, NAVY_X);
+}
+.acard .aq {
+    font: 600 12px/1.3 'Open Sans', sans-serif; color: INK_X;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.acard .av { font: 600 34px/1.2 Inter, sans-serif; color: var(--c, NAVY_X); white-space: nowrap; }
+.acard .ar { font: 400 11.5px/1.4 'Open Sans', sans-serif; color: #8d93a3; white-space: nowrap; }
+.acard .ac { font: 600 12px/1.7 Inter, sans-serif; white-space: nowrap; }
+.acard .ac.up { color: GREEN_X; }
+.acard .ac.down { color: REDTEXT_X; }
+.ans-meta { font: 400 12.5px/1.8 'Open Sans', sans-serif; color: INK_X; margin: 0 0 14px; }
+.ans-meta b { font-weight: 700; }
+.ans-meta .muted { color: #8d93a3; }
+.vrs-title {
+    font: 600 14px/1.3 'Source Sans 3', sans-serif; color: NAVYTEXT_X;
+    margin: 4px 0 2px;
+}
+.vrs-sub { font: 400 11.5px/1.4 'Open Sans', sans-serif; color: #8d93a3; margin: 0 0 2px; }
+.robust-tbl td.lbl { white-space: normal; }
+/* six tabs must share one row: Streamlit's default 14px labels overflow the
+   1104px content width by a few px and push "About" behind the scroll arrow */
+div[data-testid="stTabs"] [role="tab"] p { font-size: 13px; }
+/* standoff tab: the variant selectbox fills its column, and the scale and
+   download controls hug the right edge of their rows */
+.st-key-variant_standoff div[data-testid="stSelectbox"] { max-width: 100%; }
+div[data-testid="stHorizontalBlock"]:has(.st-key-dl_standoff) > div[data-testid="stColumn"]:last-child,
+div[data-testid="stHorizontalBlock"]:has(.st-key-scale_standoff) > div[data-testid="stColumn"]:last-child {
+    display: flex; justify-content: flex-end;
+}
+div[data-testid="stHorizontalBlock"]:has(.st-key-dl_standoff) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"],
+div[data-testid="stHorizontalBlock"]:has(.st-key-scale_standoff) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
+    align-items: flex-end;
+}
+.chart-legend .lg { white-space: nowrap; }
 """
 
 st.markdown(
@@ -1099,6 +1156,590 @@ above). Nothing here is investment advice.
     )
 
 
+# ── Vance–Rubio Standoff panel (the joint of two "will run" decisions) ───────
+VRS_ZOOMS = ["1m", "3m", "6m", "YTD", "1y", "All"]
+VRS_ORDER = ["a_only", "b_only", "both", "neither"]      # the four questions, in order
+VRS_COLORS = {"both": NAVY, "a_only": GREEN, "b_only": BLUE, "neither": "#8D93A3"}
+VRS_SHORT = {"both": "Both run", "a_only": "Vance only", "b_only": "Rubio only",
+             "neither": "Neither"}
+
+
+def _pct(x: float, nd: int = 1) -> str:
+    return f"{100.0 * x:.{nd}f}%"
+
+
+def _pts(x: float, nd: int = 1) -> str:
+    return f"{100.0 * x:+.{nd}f} pts"
+
+
+def _rho(x, nd: int = 3) -> str:
+    return "—" if x is None else f"{x:+.{nd}f}"
+
+
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}, {alpha})"
+
+
+def _vrs_mosaic(S: dict) -> go.Figure:
+    """The 2×2 as a unit square: column widths are Vance's marginal, each
+    column is split by Rubio's decision conditional on it — so every cell's
+    AREA is its joint probability and the whole square is 100%."""
+    M = min(max(S["a"]["p"], 0.005), 0.995)
+    o = S["outcomes"]
+    split_l = o["both"]["p"] / max(S["a"]["p"], 1e-9)           # P(Rubio runs | Vance runs)
+    split_r = o["b_only"]["p"] / max(1.0 - S["a"]["p"], 1e-9)   # P(Rubio runs | Vance doesn't)
+    cells = [(0.0, M, 0.0, split_l, "both"), (0.0, M, split_l, 1.0, "a_only"),
+             (M, 1.0, 0.0, split_r, "b_only"), (M, 1.0, split_r, 1.0, "neither")]
+    fig = go.Figure()
+    for x0, x1, y0, y1, k in cells:
+        p, lo, hi = o[k]["p"], o[k]["lo"], o[k]["hi"]
+        label = VRS_SHORT[k]
+        fig.add_scatter(
+            x=[x0, x1, x1, x0, x0], y=[y0, y0, y1, y1, y0], mode="lines",
+            line=dict(color="#fff", width=3), fill="toself", fillcolor=VRS_COLORS[k],
+            hovertemplate=(f"<b>{label}</b><br>{_pct(p)} · 90% interval "
+                           f"{_pct(lo)} – {_pct(hi)}<extra></extra>"),
+        )
+        big = (x1 - x0) * (y1 - y0) >= 0.15
+        fig.add_annotation(
+            x=(x0 + x1) / 2, y=(y0 + y1) / 2, showarrow=False, align="center",
+            text=(f"<b>{label}</b><br>"
+                  f"<span style='font-size:{'22px' if big else '15px'};font-weight:600'>{_pct(p)}</span>"
+                  + (f"<br><span style='font-size:10px;opacity:.85'>90%: {_pct(lo)} – {_pct(hi)}</span>"
+                     if big else "")),
+            font=dict(color="#fff", size=12),
+        )
+    fig.update_xaxes(
+        range=[0, 1], tickvals=[M / 2, M + (1 - M) / 2],
+        ticktext=[f"Vance runs · {_pct(S['a']['p'], 0)} of the square",
+                  f"Vance doesn't · {_pct(1 - S['a']['p'], 0)}"],
+        tickfont=dict(size=11.5, color=INK), showgrid=False, zeroline=False,
+        showline=False, ticks="",
+    )
+    fig.update_yaxes(
+        range=[0, 1], tickvals=[0.92, 0.08], ticktext=["Rubio doesn't", "Rubio runs"],
+        tickfont=dict(size=11.5, color=INK), showgrid=False, zeroline=False,
+        showline=False, ticks="",
+    )
+    fig.update_layout(
+        height=310, margin=dict(l=96, r=12, t=10, b=48),
+        paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="closest", showlegend=False,
+    )
+    return fig
+
+
+def _vrs_sensitivity(sens: pd.DataFrame, S: dict) -> go.Figure:
+    """The four outcomes as functions of the dependence ρ at today's
+    marginals: the whole Fréchet envelope on one axis, with the estimate, its
+    90% interval, independence and every alternative estimator marked. Curves
+    are labelled directly (no legend) to keep the small panel uncluttered."""
+    fig = go.Figure()
+    r, lo, hi = S["rho"], S["rho_lo"], S["rho_hi"]
+    fig.add_vrect(x0=lo, x1=hi, fillcolor="rgba(23,33,66,0.10)", line_width=0, layer="below")
+    label_side = {"a_only": -1, "b_only": -1, "both": 1, "neither": 1}    # above (+1) / below (−1)
+    for k in ("a_only", "b_only", "both", "neither"):
+        fig.add_scatter(
+            x=sens["rho"], y=100.0 * sens[k], mode="lines", showlegend=False,
+            line=dict(color=VRS_COLORS[k], width=2.4 if k == "both" else 1.8),
+            hovertemplate=f"{VRS_SHORT[k]}: %{{y:.1f}}% at ρ = %{{x:+.2f}}<extra></extra>",
+        )
+        y0 = 100.0 * float(sens[k].iloc[0])
+        side = label_side[k]
+        fig.add_annotation(x=-0.97, y=y0 + side * 2.6, xanchor="left",
+                           yanchor="bottom" if side > 0 else "top", showarrow=False,
+                           text=f"<b>{VRS_SHORT[k]}</b>", font=dict(size=11, color=VRS_COLORS[k]))
+    fig.add_scatter(
+        x=[r] * 4, y=[100.0 * S["outcomes"][k]["p"] for k in VRS_ORDER], mode="markers",
+        showlegend=False, marker=dict(color=[VRS_COLORS[k] for k in VRS_ORDER], size=9,
+                                      line=dict(color="#fff", width=1.5)),
+        hovertemplate=f"estimate ρ = {r:+.3f}<br>%{{y:.1f}}%<extra></extra>",
+    )
+    alts = [a["rho"] for a in S["robustness"][1:] if a["rho"] is not None]
+    fig.add_scatter(                                  # rug: alternative estimators
+        x=alts, y=[-5.0] * len(alts), mode="markers", hoverinfo="skip", showlegend=False,
+        marker=dict(symbol="line-ns", size=11, line=dict(width=1.6), color="#666"),
+    )
+    fig.add_vline(x=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    fig.add_vline(x=r, line_color=NAVY, line_width=1.6)
+    fig.add_annotation(x=-0.04, y=77, xanchor="right", text="independence", showarrow=False,
+                       font=dict(size=10.5, color="#666"))
+    fig.add_annotation(x=max(r, hi) + 0.05, y=77, xanchor="left", text=f"estimate {_rho(r)}",
+                       showarrow=False, font=dict(size=10.5, color=NAVY_TEXT))
+    fig.add_annotation(x=-1.0, y=-11, xanchor="left",
+                       text=f"ticks: the {len(alts)} alternative estimators", showarrow=False,
+                       font=dict(size=10, color="#999"))
+    fig.update_xaxes(range=[-1.03, 1.03], tickvals=[-1, -0.5, 0, 0.5, 1], showgrid=False,
+                     zeroline=False, tickfont=dict(size=11, color="#666"),
+                     title=dict(text="dependence ρ  (−1: maximally opposed · +1: maximally aligned)",
+                                font=dict(size=11, color="#666"), standoff=8))
+    fig.update_yaxes(range=[-14, 81], tickvals=[0, 20, 40, 60], ticktext=["0%", "20%", "40%", "60%"],
+                     gridcolor=GRID, zeroline=False, tickfont=dict(size=11, color="#666"))
+    fig.update_layout(height=310, margin=dict(l=10, r=14, t=10, b=10),
+                      paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="closest", showlegend=False)
+    return fig
+
+
+def _vrs_field(pairs: pd.DataFrame, S: dict) -> go.Figure:
+    """Distribution of pairwise dependence across every liquid contract in
+    the run event, with the Vance–Rubio pair and the field mean marked."""
+    f = S["field"]
+    r = S["rho"]
+    fig = go.Figure()
+    fig.add_vrect(x0=f["lo"], x1=f["hi"], fillcolor=_rgba(GREEN, 0.14), line_width=0, layer="below")
+    fig.add_histogram(x=pairs["rho"], xbins=dict(start=-0.6, end=0.6, size=0.04),
+                      marker_color=VOL_BAR, marker_line_color="#fff", marker_line_width=0.5,
+                      hovertemplate="%{x:+.2f} to %{x2:+.2f}<br>%{y} pairs<extra></extra>")
+    fig.add_vline(x=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    fig.add_vline(x=f["mean"], line_color=GREEN, line_width=2.0)
+    fig.add_vline(x=r, line_color=NAVY, line_width=2.6)
+    top = float(np.histogram(pairs["rho"], bins=np.arange(-0.6, 0.6001, 0.04))[0].max()) * 1.18
+    fig.add_annotation(x=f["mean"], y=top, text=f"field mean {_rho(f['mean'])}", showarrow=True,
+                       arrowhead=0, arrowcolor=GREEN, arrowwidth=1.2, ay=-2, ax=-48,
+                       font=dict(size=10.5, color=GREEN))
+    fig.add_annotation(x=r, y=top, text=f"Vance–Rubio {_rho(r)}", showarrow=True,
+                       arrowhead=0, arrowcolor=NAVY, arrowwidth=1.2, ay=-2, ax=52,
+                       font=dict(size=10.5, color=NAVY_TEXT, weight=600))
+    fig.update_xaxes(range=[-0.6, 0.6], tickvals=[-0.6, -0.3, 0, 0.3, 0.6], showgrid=False,
+                     zeroline=False, tickfont=dict(size=11, color="#666"),
+                     title=dict(text="pairwise dependence ρ (daily innovations)",
+                                font=dict(size=11, color="#666"), standoff=8))
+    fig.update_yaxes(range=[0, top * 1.22], gridcolor=GRID, zeroline=False,
+                     tickfont=dict(size=11, color="#666"),
+                     title=dict(text="pairs of contracts", font=dict(size=11, color="#666")))
+    fig.update_layout(height=310, margin=dict(l=10, r=14, t=10, b=10), bargap=0.04,
+                      paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="closest")
+    return fig
+
+
+def render_standoff_panel() -> None:
+    data = load_standoff()
+    if data is None:
+        st.info("The Vance–Rubio Standoff is pending — run `python -m pipeline.standoff`.")
+        return
+    df, pairs, sens, S = data
+    A, B = S["a"], S["b"]
+    a_s, b_s = A["name"].split()[-1], B["name"].split()[-1]          # "Vance", "Rubio"
+    long = {"both": "both run", "a_only": f"{a_s} runs, {b_s} doesn't",
+            "b_only": f"{b_s} runs, {a_s} doesn't", "neither": "neither runs"}
+    live = bool(S.get("has_live_intraday"))
+    chg_label = "Intraday" if live else "1D"
+    last_tick = pd.Timestamp(S["last_tick"]).strftime("%b %d, %H:%M ET")
+    conf = int(round(100 * S["conf"]))
+
+    # ── the four answers ──────────────────────────────────────────────────────
+    cards = []
+    for i, k in enumerate(VRS_ORDER, 1):
+        o = S["outcomes"][k]
+        up = o["change"] >= 0
+        cards.append(
+            f'<div class="acard" style="--c:{VRS_COLORS[k]}" '
+            f'title="P({long[k]}) · 90% interval {_pct(o["lo"])} – {_pct(o["hi"])} · '
+            f'independence would give {_pct(o["indep"])}">'
+            f'<div class="aq">{i} · {long[k][0].upper() + long[k][1:]}</div>'
+            f'<div class="av">{_pct(o["p"])}</div>'
+            f'<div class="ar">{conf}% interval {_pct(o["lo"])} – {_pct(o["hi"])}</div>'
+            f'<div class="ac {"up" if up else "down"}">{chg_label} {_pts(o["change"])}</div>'
+            f'</div>')
+    series_note = (f"live through {pd.Timestamp(S['live_date']).strftime('%b %d')}, last tick {last_tick}"
+                   f" · completed daily series through {S['last_date']}"
+                   if live else f"completed daily series through {S['last_date']}")
+    st.markdown(
+        f"""
+<div class="h2-name">CoBOE Standoff Indices<span class="tkr">VRS</span></div>
+<div class="ans-strip">{"".join(cards)}</div>
+<div class="ans-meta">
+  odds that {a_s} runs: <b>{_pct(A["p"])}</b> <span class="muted">(quote {_pct(A["bid"])} – {_pct(A["ask"])})</span>
+  &nbsp;·&nbsp; odds that {b_s} runs: <b>{_pct(B["p"])}</b> <span class="muted">(quote {_pct(B["bid"])} – {_pct(B["ask"])})</span>
+  &nbsp;·&nbsp; dependence ρ̂ <b>{_rho(S["rho"])}</b> <span class="muted">({conf}%: {_rho(S["rho_lo"])} to {_rho(S["rho_hi"])})</span>
+  &nbsp;·&nbsp; {S["days_to_deadline"]:,} days to the Jan 1, 2028 announcement deadline
+  <br><span class="muted">{series_note} · independence alone would put both running at {_pct(S["outcomes"]["both"]["indep"])}; the marginals alone only bound it at {_pct(S["frechet"]["both_lo"])} – {_pct(S["frechet"]["both_hi"])}</span>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    # ── controls: zoom … scale / variant · legend … download ──────────────────
+    # (two rows: six tabs' worth of labels leave no room for a single control row)
+    last_date = df.index[-1]
+    zw1, zw2, zw3 = st.columns([0.55, 6.5, 1.4], gap="small", vertical_alignment="center")
+    with zw1:
+        st.markdown('<span class="zoom-word">Zoom</span>', unsafe_allow_html=True)
+    with zw2:
+        zoom_choice = st.radio("Zoom", VRS_ZOOMS, index=5, horizontal=True,
+                               key="zoom_standoff", label_visibility="collapsed")
+    with zw3:
+        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0, horizontal=True,
+                                key="scale_standoff", label_visibility="collapsed")
+
+    vrs_variants = {
+        "VRS-OUTCOMES · the four standoff probabilities": "outcomes",
+        "VRS-BOTH · P(both run) vs. independence & bounds": "both",
+        "VRS-DEP · realized dependence ρ (tetrachoric)": "dep",
+        "VRS-FIELD · pair ρ vs. the 2028 GOP run field": "field",
+        "VRS-RUN · P(Vance runs) & P(Rubio runs)": "run",
+    }
+    lw1, lw2, lw3, lw4 = st.columns([2.9, 3.3, 0.5, 1.0], gap="small", vertical_alignment="center")
+    with lw1:
+        vlabel = st.selectbox("Standoff index", list(vrs_variants), index=0,
+                              key="variant_standoff", label_visibility="collapsed")
+        vmode = vrs_variants[vlabel]
+        vname = vlabel.split(" ·")[0]
+
+    spans = {"1m": 30, "3m": 91, "6m": 183, "1y": 365}
+    if zoom_choice == "YTD":
+        start = pd.Timestamp(year=last_date.year, month=1, day=1)
+    elif zoom_choice == "All":
+        # "All" starts where the plotted series begins (ρ̂ needs 180 joint days)
+        lead = {"outcomes": "both", "both": "both", "dep": "rho", "field": "rho", "run": "p_a"}[vmode]
+        start = df[lead].first_valid_index()
+    else:
+        start = last_date - pd.Timedelta(days=spans[zoom_choice])
+    sub = df.loc[df.index >= start]
+    live_date = pd.Timestamp(S["live_date"]) if live else None
+    x_end = live_date if live else last_date
+    x0, x1 = start, x_end + pd.Timedelta(days=1)
+
+    def lg(color: str, text: str, dash: bool = False) -> str:
+        style = (f"background:repeating-linear-gradient(90deg,{color} 0 4px,transparent 4px 7px)"
+                 if dash else f"background:{color}")
+        return f'<span class="lg"><span class="lg-line" style="{style}"></span>{text}</span>'
+
+    if vmode == "outcomes":
+        legend = "".join(lg(VRS_COLORS[k], VRS_SHORT[k]) for k in VRS_ORDER)
+        export_cols = VRS_ORDER + [f"{k}_lo" for k in VRS_ORDER] + [f"{k}_hi" for k in VRS_ORDER] + ["rho"]
+    elif vmode == "both":
+        legend = (lg(NAVY, "Estimate") + lg("#B4BAC6", "Independence")
+                  + '<span class="lg"><span class="lg-bar" style="background:#C9CDD6;opacity:1"></span>Fréchet bounds</span>')
+        export_cols = ["both", "both_lo", "both_hi", "both_indep", "both_frechet_lo", "both_frechet_hi"]
+    elif vmode == "dep":
+        legend = lg(NAVY, "ρ̂ (expanding)") + lg("#8d93a3", "independence", dash=True)
+        export_cols = ["rho", "rho_lo", "rho_hi", "rho_n"]
+    elif vmode == "field":
+        legend = lg(NAVY, "Vance–Rubio") + lg(GREEN, "Field mean", dash=True)
+        export_cols = ["rho", "field_rho"]
+    else:
+        legend = lg(GREEN, f"{a_s} runs") + lg(BLUE, f"{b_s} runs")
+        export_cols = ["p_a", "p_b", "a_bid", "a_ask", "b_bid", "b_ask"]
+
+    with lw2:
+        st.markdown(f'<div class="chart-legend">{legend}</div>', unsafe_allow_html=True)
+    with lw3:
+        pass
+    with lw4:
+        st.download_button("Download ↓", key="dl_standoff",
+                           data=sub[export_cols].to_csv(),
+                           file_name=f"{vname}_{zoom_choice}.csv", mime="text/csv")
+
+    if sub.empty:
+        st.info(f"No standoff observations in the selected {zoom_choice} window.")
+        return
+
+    # ── the chart ─────────────────────────────────────────────────────────────
+    log_scale = scale_choice == "Log"
+    vol_s = sub["vol_dollars"]
+    vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
+    fig = go.Figure()
+    fig.add_bar(
+        x=vol_s.index, y=vol_s.values, name="Pooled Volume ($)",
+        marker_color=VOL_BAR, marker_opacity=0.4, width=86400 * 1000 * 0.62, yaxis="y2",
+        hovertemplate="Pooled $%{y:,.0f} risk dollars traded<extra></extra>",
+    )
+
+    series_vals: list[pd.Series] = []
+    o_live = S["outcomes"]                     # the live readings the dashed extensions end at
+    line_sfx = "%" if vmode in ("outcomes", "both", "run") else ""
+    dec = 1 if line_sfx else 3
+
+    def band(lo: pd.Series, hi: pd.Series, color: str, name: str, alpha: float = 0.16) -> None:
+        fig.add_scatter(x=hi.index, y=hi.values, mode="lines", line=dict(width=0),
+                        hoverinfo="skip", showlegend=False, name=name)
+        fig.add_scatter(x=lo.index, y=lo.values, mode="lines", line=dict(width=0),
+                        fill="tonexty", fillcolor=_rgba(color, alpha), hoverinfo="skip",
+                        showlegend=False, name=name)
+
+    tags: list[tuple] = []                   # end-labels, placed after all series exist
+
+    def line(s: pd.Series, name: str, color: str, width: float = 2.2, dash=None,
+             tag: bool = False, scale: float = 100.0, live: float = None) -> None:
+        fig.add_scatter(
+            x=s.index, y=scale * s.values, name=name, mode="lines", connectgaps=True,
+            line=dict(color=color, width=width, dash=dash),
+            hovertemplate=(f"{name}: %{{y:.{dec}f}}{line_sfx}<extra></extra>" if line_sfx
+                           else f"{name}: %{{y:+.3f}}<extra></extra>"),
+        )
+        series_vals.append(scale * s)
+        if s.empty or not np.isfinite(s.iloc[-1]):
+            return
+        end_x, end_y = s.index[-1], scale * float(s.iloc[-1])
+        if live is not None and live_date is not None and np.isfinite(live):
+            # dashed extension from the last completed close to the live reading
+            fig.add_scatter(x=[end_x, live_date], y=[end_y, scale * live], mode="lines",
+                            line=dict(color=color, width=width, dash="dash"),
+                            hoverinfo="skip", showlegend=False, name=name)
+            series_vals.append(pd.Series([scale * live], index=[live_date]))
+            end_x, end_y = live_date, scale * live
+        if tag:
+            tags.append((end_x, end_y, color,
+                         f"{end_y:.{dec}f}{line_sfx}" if line_sfx else f"{end_y:+.3f}"))
+
+    if vmode == "outcomes":
+        for k in VRS_ORDER:
+            s = sub[k].dropna()
+            band(100.0 * sub[f"{k}_lo"], 100.0 * sub[f"{k}_hi"], VRS_COLORS[k], k)
+            line(s, VRS_SHORT[k], VRS_COLORS[k], tag=True, live=o_live[k]["p"])
+    elif vmode == "both":
+        fl = sub["both_frechet_lo"].dropna()
+        fh = sub["both_frechet_hi"].dropna()
+        fig.add_scatter(x=fh.index, y=100.0 * fh.values, mode="lines", line=dict(width=0),
+                        hoverinfo="skip", showlegend=False, name="Frechet")
+        fig.add_scatter(x=fl.index, y=100.0 * fl.values, mode="lines", line=dict(width=0),
+                        fill="tonexty", fillcolor="rgba(61,66,81,0.12)", hoverinfo="skip",
+                        showlegend=False, name="Frechet")
+        series_vals += [100.0 * fl, 100.0 * fh]
+        # independence is drawn as a pale halo UNDER the estimate: where the two
+        # coincide the halo peeks out on both sides, where they part it stands alone
+        line(sub["both_indep"].dropna(), "Independence (product of marginals)", "#B4BAC6",
+             width=3.6, live=o_live["both"]["indep"])
+        band(100.0 * sub["both_lo"], 100.0 * sub["both_hi"], NAVY, "band")
+        line(sub["both"].dropna(), "P(both run)", NAVY, width=1.9, tag=True, live=o_live["both"]["p"])
+    elif vmode in ("dep", "field"):
+        band(sub["rho_lo"], sub["rho_hi"], NAVY, "band", alpha=0.09)
+        line(sub["rho"].dropna(), "ρ̂ · Vance–Rubio", NAVY, width=2.4, tag=True, scale=1.0)
+        if vmode == "field":
+            line(sub["field_rho"].dropna(), "Field mean ρ", GREEN, width=1.8, dash="dash", scale=1.0)
+        fig.add_hline(y=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    else:
+        for col, nm, color in (("a", f"{a_s} runs", GREEN), ("b", f"{b_s} runs", BLUE)):
+            # a closing bid–ask exists on only ≈20 of 556 days (thin books), so each one is
+            # a vertical range marker: a band would bridge the unquoted weeks in between
+            q = sub[[f"p_{col}", f"{col}_bid", f"{col}_ask"]].dropna()
+            if len(q):
+                qx, qy, qc = [], [], []
+                for d, r in q.iterrows():
+                    bid, ask = 100.0 * r[f"{col}_bid"], 100.0 * r[f"{col}_ask"]
+                    qx += [d, d, None]
+                    qy += [bid, ask, None]
+                    qc += [[bid, ask]] * 3
+                fig.add_scatter(
+                    x=qx, y=qy, mode="lines", connectgaps=False, name=f"{nm} closing quote",
+                    showlegend=False, line=dict(color=_rgba(color, 0.5), width=5.0), customdata=qc,
+                    hovertemplate=(f"{nm} closing quote<br>bid %{{customdata[0]:.1f}}% · "
+                                   f"ask %{{customdata[1]:.1f}}%<extra></extra>"),
+                )
+            line(sub[f"p_{col}"].dropna(), nm, color, tag=True, live=S["a" if col == "a" else "b"]["p"])
+
+    # ── axis ranges: probabilities sit on a 0-based scale sized to the data ───
+    all_vals = pd.concat(series_vals) if series_vals else pd.Series(dtype=float)
+    if vmode in ("outcomes", "both", "run"):
+        y_lo, y_hi = 0.0, max(50.0, float(np.ceil(all_vals.max() * 1.14 / 10.0) * 10.0))
+    else:
+        pad = max(0.2 * float(all_vals.max() - all_vals.min()), 0.05)
+        y_lo, y_hi = min(float(all_vals.min()) - pad, -0.05), max(float(all_vals.max()) + pad, 0.05)
+
+    # a log axis cannot show ρ ≤ 0: fall back to linear before anything is placed
+    pos_ok = all((s.dropna() > 0).all() for s in series_vals) if series_vals else False
+    log_scale = log_scale and pos_ok
+    log_lo = log_hi = None
+    if log_scale:
+        log_lo, log_hi = (np.log10(float(all_vals[all_vals > 0].min()) * 0.9),
+                          np.log10(float(all_vals.max()) * 1.08))
+
+    # ── end-labels: a 1-D layout in plot pixels so no two tags ever overlap ───
+    # a tag is ≈21px tall and the main plot area ≈371px (the 470px figure less
+    # margins, the range slider and the date axis); 350px is assumed so the pitch
+    # errs on the wide side. Paper coordinates dodge the log-axis annotation quirk.
+    # Tags sit just left of the inside tick-label column rather than covering it.
+    PLOT_PX, TAG_PX, TAG_OFF, TAG_GAP = 350.0, 21.0, 8.0, 2.0
+    tag_shift = -30.0 if vmode in ("dep", "field") else -14.0
+    pitch, lo_lim, hi_lim = TAG_PX + TAG_GAP, TAG_PX / 2 + 1.0, PLOT_PX - TAG_PX / 2 - 1.0
+
+    def up_px(v: float) -> float:                # height up the axis, in plot pixels
+        if log_scale:
+            return (np.log10(v) - log_lo) / (log_hi - log_lo) * PLOT_PX
+        return (v - y_lo) / (y_hi - y_lo) * PLOT_PX
+
+    order = sorted(range(len(tags)), key=lambda i: up_px(tags[i][1]))
+    ideal = [min(max(up_px(tags[i][1]) + TAG_OFF + TAG_PX / 2, lo_lim), hi_lim) for i in order]
+    pos = ideal[:]
+    for _ in range(10):                          # relax overlapping neighbours apart, half each
+        for j in range(1, len(pos)):
+            over = pos[j - 1] + pitch - pos[j]
+            if over > 0:
+                pos[j - 1] -= over / 2
+                pos[j] += over / 2
+        pos = [min(max(p, lo_lim), hi_lim) for p in pos]
+    for i, c in zip(order, pos):
+        tx, _, color, txt = tags[i]
+        fig.add_annotation(x=tx, y=c / PLOT_PX, xref="x", yref="paper", text=txt, showarrow=False,
+                           bgcolor=color, font=dict(color="#fff", size=10.5), borderpad=3,
+                           xanchor="right", yanchor="middle", xshift=tag_shift)
+    if vmode in ("dep", "field"):
+        fig.add_annotation(x=0.004, xref="paper", y=0.0, xanchor="left", yanchor="bottom", yshift=2,
+                           text="0 = independence", showarrow=False, bgcolor="rgba(255,255,255,0.85)",
+                           font=dict(size=10, color="#666"))
+
+    fig.add_annotation(
+        x=0.985, xref="paper", y=0.93, yref="paper", text="CoBOE", showarrow=False,
+        font=dict(size=34, color="#DEDEDE", family="Source Sans 3, sans-serif"), xanchor="right",
+    )
+    fig.update_xaxes(
+        range=[x0, x1], showgrid=False, linecolor="#ccc", tickfont=dict(size=11, color="#666"),
+        tickformatstops=[
+            dict(dtickrange=[None, 172800000], value="%H:%M"),
+            dict(dtickrange=[172800000, 7776000000], value="%b %d"),
+            dict(dtickrange=[7776000000, 31536000000000], value="%b %Y"),
+            dict(dtickrange=[31536000000000, None], value="%Y"),
+        ],
+        rangeslider=dict(visible=True, bgcolor=SLIDER_BG, bordercolor=SLIDER_BORDER, thickness=0.085),
+    )
+    y1_extra, y2_extra = {}, {}
+    if log_scale:
+        y1_extra = {"range": [log_lo, log_hi]}
+        pos_v = vol_s[vol_s > 0]
+        if len(pos_v):
+            # keep the bars in the bottom ~28% of the plot as in linear mode: a
+            # log axis spanning only the data's few decades would let them swamp the lines
+            vb, vt = np.log10(max(float(pos_v.quantile(0.10)) * 0.5, 1e-2)), np.log10(vol_cap)
+            span = max(vt - vb, 0.5)
+            y2_extra = {"range": [vb, vb + span / 0.28]}
+    else:
+        y1_extra = {"range": [y_lo, y_hi]}
+    fig.update_layout(
+        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, tickfont=dict(size=11, color="#666"),
+                   ticklabelposition="inside", type="log" if log_scale else "linear", **y1_extra),
+        yaxis2=dict(overlaying="y", side="left", showgrid=False, showline=False, showticklabels=False,
+                    type="log" if log_scale else "linear",
+                    **({"range": [0, vol_cap * 4.5]} if not log_scale else {}), **y2_extra),
+        height=470, margin=dict(l=10, r=10, t=10, b=10),
+        paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="x unified", bargap=0, showlegend=False,
+        dragmode="zoom",
+    )
+    st.plotly_chart(fig, config={"displayModeBar": False, "responsive": True}, width="stretch")
+
+    # ── readout ───────────────────────────────────────────────────────────────
+    o = S["outcomes"]
+    f, c = (S.get("field") or {}), S["cond"]
+    indep_gap = max(abs(o[k]["p"] - o[k]["indep"]) for k in VRS_ORDER)
+    rank = f.get("pair_pct_rank")
+    field_line = (f"field check: {f.get('n_members', 0)} live run-contracts, {f.get('n_pairs', 0)} pairs, "
+                  f"mean ρ {_rho(f.get('mean'))} ({conf}% {_rho(f.get('lo'))} to {_rho(f.get('hi'))}) · "
+                  f"the {a_s}–{b_s} pair ranks at the {rank:.0f}th percentile of the field"
+                  if f else "field check: pending")
+    st.markdown(
+        f"""
+<div class="readout-title">Standoff Index Readout</div>
+<div class="readout-grid">
+  <div><span class="rl">P({a_s} runs) · marginal</span><b>{_pct(A["p"])}</b></div>
+  <div><span class="rl">P({b_s} runs) · marginal</span><b>{_pct(B["p"])}</b></div>
+  <div><span class="rl">Dependence ρ̂ (tetrachoric)</span><b>{_rho(S["rho"])}</b></div>
+  <div><span class="rl">ρ̂ {conf}% interval</span><b>{_rho(S["rho_lo"])} to {_rho(S["rho_hi"])}</b></div>
+  <div><span class="rl">Mutual information I({a_s[:1]};{b_s[:1]})</span><b>{S["mi_bits"]:.4f} b</b></div>
+  <div><span class="rl">Days to Jan 1, 2028</span><b>{S["days_to_deadline"]:,}</b></div>
+  <div><span class="rl">P({b_s} runs | {a_s} runs)</span><b>{_pct(c["b_given_a"])}</b></div>
+  <div><span class="rl">P({b_s} runs | {a_s} doesn't)</span><b>{_pct(c["b_given_not_a"])}</b></div>
+  <div><span class="rl">P(both) 52 Week High</span><b>{_pct(S["w52"]["both_high"])}</b></div>
+  <div><span class="rl">P(both) 52 Week Low</span><b>{_pct(S["w52"]["both_low"])}</b></div>
+  <div><span class="rl">Fréchet bounds on P(both)</span><b>{_pct(S["frechet"]["both_lo"])}–{_pct(S["frechet"]["both_hi"])}</b></div>
+  <div><span class="rl">Joint history</span><b>{S["n_joint_days"]:,} d</b></div>
+</div>
+<div class="readout-note">
+  <div>independence benchmark: both {_pct(o["both"]["indep"])} · {a_s} only {_pct(o["a_only"]["indep"])} · {b_s} only {_pct(o["b_only"]["indep"])} · neither {_pct(o["neither"]["indep"])} — every answer sits within {_pct(indep_gap)} of it</div>
+  <div>{series_note} · ρ̂ from {S["n_joint_days"]:,} daily innovations ({S["n_both_traded"]:,} days with both contracts traded) · joint history since {S["first_date"]}</div>
+  <div>{field_line}</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    # ── three explanatory charts ──────────────────────────────────────────────
+    c1, c2, c3 = st.columns(3, gap="small")
+    with c1:
+        st.markdown(
+            f'<div class="vrs-title">The 2×2 today</div>'
+            f'<div class="vrs-sub">area = probability · columns: {a_s} · rows: {b_s}</div>',
+            unsafe_allow_html=True)
+        st.plotly_chart(_vrs_mosaic(S), config={"displayModeBar": False, "responsive": True},
+                        width="stretch")
+    with c2:
+        st.markdown(
+            '<div class="vrs-title">What dependence could do</div>'
+            f'<div class="vrs-sub">the four answers as functions of ρ at today’s marginals · '
+            f'shaded band = {conf}% interval for ρ̂</div>', unsafe_allow_html=True)
+        st.plotly_chart(_vrs_sensitivity(sens, S), config={"displayModeBar": False, "responsive": True},
+                        width="stretch")
+    with c3:
+        st.markdown(
+            '<div class="vrs-title">Is this pair special?</div>'
+            f'<div class="vrs-sub">dependence across all {f.get("n_members", 0)} live contracts in the run event '
+            f'({f.get("n_pairs", 0)} pairs) · green band = {conf}% interval for the field mean</div>',
+            unsafe_allow_html=True)
+        st.plotly_chart(_vrs_field(pairs, S), config={"displayModeBar": False, "responsive": True},
+                        width="stretch")
+
+    # ── robustness table ──────────────────────────────────────────────────────
+    rows = "".join(
+        f"<tr><td class='lbl'>{r['label']}</td>"
+        f"<td class='num{' hi' if i == 0 else ''}'>{_rho(r['rho'])}</td>"
+        f"<td class='num{' hi' if i == 0 else ''}'>{_pct(r['p_both'])}</td></tr>"
+        for i, r in enumerate(S["robustness"]))
+    alt_both = [r["p_both"] for r in S["robustness"] if r["p_both"] is not None]
+    st.markdown(
+        f"""
+<div class="readout-title">Robustness · the same joint under every other dependence estimate</div>
+<table class="elect-tbl robust-tbl">
+<thead><tr><th>Dependence estimator</th><th class="num">ρ̂</th><th class="num">P(both run)</th></tr></thead>
+<tbody>{rows}</tbody>
+</table>
+<div class="readout-note">
+  <div>across all {len(alt_both)} estimators P(both run) stays within {_pct(min(alt_both))} – {_pct(max(alt_both))}; dependence moves P(both) by {100 * S["dp_both_per_rho"]:.1f} points per unit of ρ, so the {conf}% interval moves it by about {(S["rho_hi"] - S["rho_lo"]) * 100 * S["dp_both_per_rho"]:.1f} points</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(
+        f"""
+<div class="fine">
+CoBOE Standoff Indices (VRS) publish the joint odds of two 2028 run decisions
+&mdash; {A["name"]}'s and {B["name"]}'s &mdash; read directly from the Kalshi
+contracts &ldquo;{S.get("event_title") or S["event_ticker"]}&rdquo;, which
+settle Yes when the candidate announces a Republican presidential campaign
+before Jan 1, 2028 (&ldquo;{(S.get("rule") or "").replace("{candidate}", "the candidate")}&rdquo;)
+and are independent binaries: more than one can resolve Yes, so each
+contract's YES price is that candidate's marginal odds with nothing to devig
+(denoised closing-window bid&ndash;ask midpoints, live through the latest
+tick). The two marginals alone only bound the joint &mdash; by the
+Fr&eacute;chet&ndash;Hoeffding envelope P(both) may lie anywhere from
+max(0, P<sub>V</sub> + P<sub>R</sub> &minus; 1) to min(P<sub>V</sub>,
+P<sub>R</sub>), here {_pct(S["frechet"]["both_lo"])} to {_pct(S["frechet"]["both_hi"])}
+&mdash; so the missing ingredient is dependence, and VRS reads it off the
+contracts' own history with no external data. By the martingale product rule P(A&cap;B) = P(A)P(B) +
+E[&Sigma; &Delta;M&thinsp;&Delta;N], the joint equals the product of the
+marginals plus the expected future co&ndash;movement of the two price paths;
+the correlation ρ̂ of the daily innovations on the probit scale (the
+tetrachoric correlation of the 2×2 table, estimated over the full joint
+history with a seeded circular block bootstrap) is that dependence, and a
+Gaussian copula P(A&cap;B) = Φ₂(Φ⁻¹(P<sub>V</sub>), Φ⁻¹(P<sub>R</sub>); ρ̂)
+turns the marginals and ρ̂ into the four answers, matching the marginals
+exactly and nesting independence (ρ = 0) and both Fr&eacute;chet bounds
+(ρ = ±1). Intervals on the four answers combine ρ̂'s interval with each
+marginal's quote; ρ̂ = 0 means the market prices the two decisions as
+independent, ρ̂ &lt; 0 a standoff (one entry crowds out the other) and
+ρ̂ &gt; 0 lockstep. These are thin markets (about three prints a day between
+them; closes are carried forward on untraded days), the dependence estimate
+measures how the market has priced the pair rather than the candidates'
+intentions, and a dependence far from the estimates above would move the
+answers as the sensitivity chart shows. CoBOE is an affectionate tribute to
+Cboe Global Markets and to Conrad; it is not affiliated with, endorsed by, or
+in any way aware of Cboe Global Markets, any prediction market, or any
+candidate. Nothing here is investment advice.
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
 # ── about tab ────────────────────────────────────────────────────────────────
 def _about_h4(text: str) -> None:
     st.markdown(f'<div class="about-h4">{text}</div>', unsafe_allow_html=True)
@@ -1109,7 +1750,7 @@ def render_about_panel() -> None:
         st.markdown('<div class="about-h2">Summary</div>', unsafe_allow_html=True)
         st.markdown(
             """
-CoBOE measures how uncertain the 2028 U.S. presidential race is, and how fast the market is changing its mind. We publish three indices — **D28VIX** for the Democratic primary, **R28VIX** for the Republican primary, and **G28VIX** for the general election — each computed from every trade on Kalshi's candidate contracts, plus a **Cross-Market (X28)** tab that reads the three races together. The strip at the top of every tab shows each index's latest value and daily change.
+CoBOE measures how uncertain the 2028 U.S. presidential race is, and how fast the market is changing its mind. We publish three indices — **D28VIX** for the Democratic primary, **R28VIX** for the Republican primary, and **G28VIX** for the general election — each computed from every trade on Kalshi's candidate contracts; a **Cross-Market (X28)** tab that reads the three races together; and a **Vance & Rubio Standoff (VRS)** tab that reads two "will they run?" contracts jointly. The strip at the top of every tab shows each index's latest value and daily change.
 
 The CBOE's VIX reads uncertainty out of an options chain. A political race has no options chain — only win contracts — so each index is computed directly from the candidates' prices, using the arithmetic of information (bits and entropy) rather than a fitted forecasting model.
 
@@ -1163,6 +1804,28 @@ These indices combine the three races to answer questions no single race can: ho
 - **TEMPO-ALL — which race is moving fastest?** TEMPO-ALL puts the 30-day Information Tempo of all three races on one chart, each scored against its own schedule.
 
 - **The other readouts on this tab.** **Party Share of G28** is the share of the general election's total suspense that is about which party rather than which candidate, and **Within-Party Primary** is the rest. **Combined Elect. KL** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
+"""
+        )
+        _about_h4("Standoff readings: Vance & Rubio tab")
+        st.markdown(
+            r"""
+The **Vance & Rubio Standoff** tab answers four questions about two separate yes-or-no contracts — *will J.D. Vance announce a 2028 Republican presidential campaign, and will Marco Rubio?* — namely the odds that Vance runs and Rubio doesn't, that Rubio runs and Vance doesn't, that both run, and that neither does. Each contract's own price gives one candidate's odds directly. The hard part is that the two prices do not, on their own, say how the two decisions hang together.
+
+- **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *Intraday* when today's trading is included).
+
+- **Dependence ρ** is the one ingredient the two prices cannot give you: whether the decisions move together. **0 means independent** — knowing about one tells you nothing about the other. **Above 0** the market moves them the same way (they get in, or sit out, together); **below 0** it is a standoff (one getting in makes the other less likely). It is measured from how the two contracts' prices have moved together day to day, and it is the smallest and least certain number on the tab.
+
+- **Independence benchmark and Fréchet bounds** are the two reference points for judging the answers. The *independence benchmark* is what each answer would be if ρ were 0 (both run = P(Vance runs) × P(Rubio runs)). The *Fréchet bounds* are the widest range the two prices alone allow, from a perfect standoff to perfect lockstep. The estimate must sit inside that range; the charts show how much of it the measured dependence rules out.
+
+- **The 2×2 today** draws the four outcomes as areas that add up to 100%: the left column is Vance running, with a width equal to his odds, and the bottom part is Rubio running.
+
+- **What dependence could do** plots each answer for every possible ρ from −1 to +1. Where the curves are flat around the estimate, the answers do not hinge on it.
+
+- **Is this pair special?** compares the Vance–Rubio dependence with the dependence between every other pair of contracts in the same Kalshi event. A pair in the middle of the pack is being priced like any other two candidates.
+
+- **The robustness table** recomputes P(both run) under every other reasonable way of measuring dependence — longer horizons, synchronized trading days, the price scale, the field average. If the rows agree, the answer does not rest on one method.
+
+- **Mutual information** is how many bits learning one decision tells you about the other; it is 0 under independence. **P(Rubio runs | Vance runs)** and **P(Rubio runs | Vance doesn't)** are the conditionals behind ρ.
 """
         )
         _about_h4("Reading the quote strip and readout")
@@ -1294,27 +1957,61 @@ $$H(G)=\underbrace{H(P_{\text{Dem}},P_{\text{Rep}},P_{\text{Other}})}_{\text{Par
 **TEMPO-ALL.** The three markets' T30 series over their common days. No new math; a convenience overlay.
 """
         )
-        _about_h4("5. Display fields")
+        _about_h4("5. Vance–Rubio Standoff (VRS)")
+        st.markdown(
+            r"""
+Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announces a presidential campaign to contest the Republican nomination … before Jan 1, 2028"); the contracts are not mutually exclusive, so nothing is devigged. For the pair (Vance, Rubio) let $M_t$ and $N_t$ be the denoised YES closes, live through the latest tick. They are the marginals $P(A\mid\mathcal F_t)$ and $P(B\mid\mathcal F_t)$.
+
+- *Identification.* The marginals alone bound the joint only through the Fréchet–Hoeffding envelope $\max(0,\,M+N-1)\le P(A\cap B)\le\min(M,N)$.
+
+- *Martingale product rule.* $M_TN_T = M_tN_t + \sum_{s>t}\big(M_{s-1}\Delta N_s + N_{s-1}\Delta M_s + \Delta M_s\Delta N_s\big)$ and the first two sums have zero conditional expectation, so
+
+  $$P(A\cap B\mid\mathcal F_t) = M_tN_t + \mathbb E\Big[\sum_{s>t}\Delta M_s\,\Delta N_s\,\Big|\,\mathcal F_t\Big]$$
+
+  The joint is the product of the marginals plus the remaining quadratic covariation of the two price paths — the cross-contract analogue of the variance budget behind V — which is why dependence can be read off the realized co-movement of the two prices.
+
+- *Estimating dependence.* On the probit scale $z_t=\Phi^{-1}(M_t)$ a diffuse-information price is homoskedastic, so the Pearson correlation $\hat\rho$ of the daily innovations $\Delta z_V$, $\Delta z_R$ over the full joint history estimates the correlation of the two decisions' latent propensities — the tetrachoric correlation of the $2\times2$ table. Its 90% interval comes from a seeded circular block bootstrap (10-day blocks, 2,000 resamples); $\hat\rho$ is published once 180 joint days exist, and the expanding band scales that precision by history length.
+
+- *The joint.* A Gaussian copula
+
+  $$P(A\cap B)=\Phi_2\big(\Phi^{-1}(M),\,\Phi^{-1}(N);\,\hat\rho\big),\qquad P(A\cap B^c)=M-P(A\cap B),$$
+
+  $$P(A^c\cap B)=N-P(A\cap B),\qquad P(A^c\cap B^c)=1-M-N+P(A\cap B)$$
+
+  with $\Phi_2$ in Owen's integral form (64-node Gauss–Legendre; closed forms at $\hat\rho=\pm1$). It matches the marginals exactly and nests independence ($\hat\rho=0$) and both Fréchet bounds ($\hat\rho=\pm1$).
+
+- *Intervals.* Each answer's interval is the corner search over $\hat\rho$'s interval and each marginal's quote $\pm$ half the closing bid–ask spread; every outcome is monotone in its three arguments.
+
+- *Robustness.* Newey–West long-run correlations (5- and 10-day bandwidth) undo the bid–ask-bounce attenuation of thin closes; 5- and 21-day overlapping innovations, both-traded days only, the price scale and a trailing 180-day window probe horizon and sample. The *field mean* is the average pairwise dependence across every contract in the event traded on ≥ 60 days with an expanding median price in $[0.10,\,0.92]$ (block-bootstrap interval over those pairs), and the pair's percentile rank within it says whether Vance–Rubio is priced like any other pair.
+
+- *Reading.* $\hat\rho>0$: the market moves the two decisions together; $\hat\rho<0$: a standoff. Mutual information $I(A;B)$ and the conditionals $P(B\mid A)$, $P(B\mid A^c)$ come off the same table. These are thin markets (about three prints a day between the pair; closes are carried forward on untraded days), so dependence is the least precise ingredient on the page — the sensitivity chart gives every answer for any $\hat\rho\in[-1,1]$.
+"""
+        )
+        _about_h4("6. Display fields")
         st.markdown(
             r"""
 - *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines $H_2$ with its 1-day change.
 
 - *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
+
+- *Standoff cards.* Each of the four answers is shown with its 90% interval and a change labelled **Intraday** (against the last completed close, when the latest tick is from the current day) or **1D** (against the prior close). **Joint history** is the number of daily innovations behind $\hat\rho$, and **Fréchet bounds on P(both)** is the envelope the marginals alone permit.
 """
         )
 
 
-# ── tabs: About + one per market + Cross-Market ──────────────────────────────
+# ── tabs: About + one per market + Cross-Market + Standoff ────────────────────
 TAB_LABELS = {key: f"{MARKETS[key].index_name} · {RACE_BLURB[key]}"
               for key in MARKETS}
 all_tabs = st.tabs(
     ["About"]
     + [TAB_LABELS[key] for key in MARKETS]
-    + ["Cross-Market · Party vs. Primary & Electability"]
+    + ["Cross-Market · Party vs. Primary & Electability",
+       "Mark's Vance & Rubio Standoff"]
 )
 about_tab = all_tabs[0]
 market_tabs = all_tabs[1:1 + len(MARKETS)]
-cross_tab = all_tabs[-1]
+cross_tab = all_tabs[-2]
+standoff_tab = all_tabs[-1]
 
 with about_tab:
     render_about_panel()
@@ -1323,6 +2020,8 @@ for tab, key in zip(market_tabs, MARKETS):
         render_market_panel(key)
 with cross_tab:
     render_crossmarket_panel()
+with standoff_tab:
+    render_standoff_panel()
 
 
 # ── footer ───────────────────────────────────────────────────────────────────

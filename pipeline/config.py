@@ -2,7 +2,8 @@
 
 The pipeline (API client, index math, caches, bootstrap/update CLIs) is
 market-agnostic; a fourth race is a new Market entry here plus one bootstrap
-run (decision tree D3; PRD §9 roadmap).
+run (decision tree D3; PRD §9 roadmap). The cross-contract analyses register
+here too: cross-market paths (X28) and the Vance–Rubio Standoff (VRS).
 """
 from __future__ import annotations
 
@@ -42,6 +43,12 @@ def pres_candidate(market: t.Mapping[str, t.Any]) -> str:
     return str(market.get("no_sub_title")
                or (market.get("custom_strike") or {}).get("Pres candidate")
                or market.get("ticker", "?"))
+
+
+def run_candidate(market: t.Mapping[str, t.Any]) -> str:
+    """KX2028RRUN markets share one generic title; the candidate is no_sub_title
+    (verified against live API responses: 'J.D. Vance', 'Marco Rubio')."""
+    return str(market.get("no_sub_title") or market.get("ticker", "?"))
 
 
 def nominee_candidate(market: t.Mapping[str, t.Any]) -> str:
@@ -123,6 +130,28 @@ CROSSMARKET_PATHS = {
     "daily": CROSSMARKET_DIR / "db_crossmarket_daily.parquet",
     "csv":   CROSSMARKET_DIR / "crossmarket.csv",
     "stats": CROSSMARKET_DIR / "db_crossmarket_stats.json",
+}
+
+# ── Vance–Rubio Standoff (VRS) ───────────────────────────────────────────────
+# One Kalshi event of NON-mutually-exclusive binary contracts ("announces a
+# 2028 Republican presidential campaign before Jan 1, 2028"): each YES price is
+# that candidate's marginal P(run) with nothing to devig. The pair A/B are the
+# two contracts whose joint 2×2 the tab answers. `run_candidate` names them.
+# Unlike a Market, the event's whole trade history is small (~20k trades), so
+# its full tick cache is committed and every daily row is rebuilt from scratch.
+STANDOFF_EVENT = "KX2028RRUN-28"
+STANDOFF_PAIR = {"a": "KX2028RRUN-28-JVAN",      # J.D. Vance
+                 "b": "KX2028RRUN-28-MRUB"}      # Marco Rubio
+STANDOFF_RESOLUTION_DATE = "2028-01-01"          # both contracts' close/expiry
+STANDOFF_DIR = REPO_ROOT / "standoff" / "data"
+STANDOFF_PATHS = {
+    "tick_cache": STANDOFF_DIR / STANDOFF_EVENT / "tick_cache.parquet",
+    "meta":       STANDOFF_DIR / STANDOFF_EVENT / "meta.json",
+    "daily":      STANDOFF_DIR / "db_standoff_daily.parquet",
+    "csv":        STANDOFF_DIR / "standoff.csv",
+    "stats":      STANDOFF_DIR / "db_standoff_stats.json",
+    "field":      STANDOFF_DIR / "db_standoff_field.parquet",
+    "sens":       STANDOFF_DIR / "db_standoff_sensitivity.parquet",
 }
 
 

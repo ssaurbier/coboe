@@ -3,6 +3,9 @@ and a network-backed idempotency check of the daily update.
 
   .venv/bin/python -m pipeline.selfcheck                          # sanity, all
   .venv/bin/python -m pipeline.selfcheck --idempotency --market d28vix
+
+Covers every market, the cross-market (X28) outputs, and the Vance–Rubio
+Standoff (VRS) outputs.
 """
 from __future__ import annotations
 
@@ -15,7 +18,8 @@ import numpy as np
 import pandas as pd
 
 from . import cache
-from .config import CROSSMARKET_PATHS, MARKETS, REPO_ROOT, TZ, Market
+from .config import (CROSSMARKET_PATHS, MARKETS, REPO_ROOT, STANDOFF_PATHS, TZ,
+                     Market)
 from .update import update
 
 CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
@@ -231,6 +235,169 @@ def crossmarket_sanity() -> list[str]:
     return problems
 
 
+def standoff_sanity() -> list[str]:
+    """Vance–Rubio Standoff (VRS): numeric identities of the Gaussian tools,
+    2×2 bookkeeping, Fréchet envelope, panel/quote consistency, stats↔daily
+    agreement, freshness, determinism and git tracking."""
+    from statistics import NormalDist                 # stdlib reference
+
+    from . import standoff as so
+    problems: list[str] = []
+    missing = [k for k in ("daily", "stats", "field", "sens", "tick_cache")
+               if not STANDOFF_PATHS[k].exists()]
+    if missing:
+        return [f"missing standoff files: {missing}"]
+
+    # 1. Gaussian tools vs the stdlib reference and exact identities
+    nd = NormalDist()                                 # scalar-only API
+    cdf = np.vectorize(nd.cdf)
+    g = np.linspace(-6.0, 6.0, 241)
+    if np.max(np.abs(so.norm_cdf(g) - cdf(g))) > 1e-14:
+        problems.append("norm_cdf != statistics.NormalDist.cdf (1e-14)")
+    u = np.linspace(1e-12, 1 - 1e-12, 241)
+    if np.max(np.abs(so.norm_ppf(u) - np.vectorize(nd.inv_cdf)(u))) > 1e-12:
+        problems.append("norm_ppf != statistics.NormalDist.inv_cdf (1e-12)")
+    ab = np.linspace(-3.5, 3.5, 15)
+    A, B = np.meshgrid(ab, ab, indexing="ij")
+    rhos = np.linspace(-0.999, 0.999, 31)
+    fa, fb = cdf(A), cdf(B)
+    checks = {
+        "Φ₂(a,b;0) ≠ Φ(a)Φ(b)": float(np.max(np.abs(so.bvn_cdf(A, B, 0.0) - fa * fb))),
+        "Φ₂(0,0;ρ) ≠ 1/4 + asin(ρ)/2π": float(np.max(np.abs(
+            so.bvn_cdf(np.zeros_like(rhos), np.zeros_like(rhos), rhos)
+            - (0.25 + np.arcsin(rhos) / (2 * np.pi))))),
+        "Φ₂(a,b;ρ) + Φ₂(a,−b;−ρ) ≠ Φ(a)": float(np.max(np.abs(
+            so.bvn_cdf(A[..., None], B[..., None], rhos[None, None, :])
+            + so.bvn_cdf(A[..., None], -B[..., None], -rhos[None, None, :]) - fa[..., None]))),
+        "Φ₂(a,b;1) ≠ Φ(min(a,b))": float(np.max(np.abs(so.bvn_cdf(A, B, 1.0) - np.minimum(fa, fb)))),
+        "Φ₂(a,b;−1) ≠ max(Φ(a)+Φ(b)−1, 0)": float(np.max(np.abs(
+            so.bvn_cdf(A, B, -1.0) - np.maximum(fa + fb - 1.0, 0.0)))),
+    }
+    for name, err in checks.items():
+        if not np.isfinite(err) or err > 1e-12:
+            problems.append(f"{name} (max err {err:.1e})")
+
+    # 2. Daily frame: calendar, envelope, bookkeeping
+    df = pd.read_parquet(STANDOFF_PATHS["daily"])
+    sens = pd.read_parquet(STANDOFF_PATHS["sens"])
+    pairs = pd.read_parquet(STANDOFF_PATHS["field"])
+    stats = json.loads(STANDOFF_PATHS["stats"].read_text())
+    if df.empty:
+        return ["standoff daily frame empty"]
+    if df.index.tz is not None:
+        problems.append("standoff daily index must be naive NY calendar dates")
+    if not df.index.is_monotonic_increasing or not df.index.is_unique:
+        problems.append("standoff daily index not strictly monotonic unique")
+    gaps = df.index.to_series().diff().dropna()
+    if len(gaps) and (gaps != pd.Timedelta(days=1)).any():
+        problems.append("standoff daily calendar has gaps")
+    today_ny = pd.Timestamp.now(tz=TZ).normalize().tz_localize(None)
+    if df.index[-1] >= today_ny:
+        problems.append(f"standoff daily includes incomplete today ({df.index[-1].date()})")
+    if (today_ny - df.index[-1]).days > 3:
+        problems.append(f"standoff stale: last_date {df.index[-1].date()}")
+
+    ok = df["both"].notna()
+    tot = df.loc[ok, list(so.OUTCOMES)].sum(axis=1)
+    if float((tot - 1.0).abs().max()) > 1e-9:
+        problems.append("standoff outcomes do not sum to 1")
+    if float((df.loc[ok, "a_only"] - (df.loc[ok, "p_a"] - df.loc[ok, "both"])).abs().max()) > 1e-12:
+        problems.append("a_only ≠ p_a − both")
+    if float((df.loc[ok, "b_only"] - (df.loc[ok, "p_b"] - df.loc[ok, "both"])).abs().max()) > 1e-12:
+        problems.append("b_only ≠ p_b − both")
+    if (df.loc[ok, list(so.OUTCOMES)] < -1e-12).any().any() or (df.loc[ok, list(so.OUTCOMES)] > 1 + 1e-12).any().any():
+        problems.append("standoff outcome outside [0, 1]")
+    outside = ((df.loc[ok, "both"] < df.loc[ok, "both_frechet_lo"] - 1e-9)
+               | (df.loc[ok, "both"] > df.loc[ok, "both_frechet_hi"] + 1e-9))
+    if outside.any():
+        problems.append("P(both) outside its Fréchet–Hoeffding envelope")
+    if float((df.loc[ok, "both_frechet_lo"] - np.maximum(0.0, df.loc[ok, "p_a"] + df.loc[ok, "p_b"] - 1.0)).abs().max()) > 1e-12:
+        problems.append("Fréchet lower bound mismatch")
+    if float((df.loc[ok, "both_indep"] - df.loc[ok, "p_a"] * df.loc[ok, "p_b"]).abs().max()) > 1e-12:
+        problems.append("both_indep ≠ p_a·p_b")
+    if df["rho"].dropna().between(-1.0, 1.0).all() is False:
+        problems.append("rho outside [−1, 1]")
+    bad_band = ((df["rho"] < df["rho_lo"] - 1e-12) | (df["rho"] > df["rho_hi"] + 1e-12)).dropna()
+    if bad_band.any():
+        problems.append("rho outside its own band")
+    for k in so.OUTCOMES:
+        bad = ((df[k] < df[f"{k}_lo"] - 1e-12) | (df[k] > df[f"{k}_hi"] + 1e-12)).dropna()
+        if bad.any():
+            problems.append(f"{k} outside [lo, hi]")
+    if (df["mi_bits"].dropna() < -1e-12).any():
+        problems.append("negative mutual information")
+
+    # 3. Quotes agree with the denoised close (mid = (bid+ask)/2 on quoted days)
+    for col in ("a", "b"):
+        q = df.dropna(subset=[f"{col}_bid", f"{col}_ask"])
+        if len(q):
+            err = float(((q[f"{col}_bid"] + q[f"{col}_ask"]) / 2.0 - q[f"p_{col}"]).abs().max())
+            if err > 1e-9:
+                problems.append(f"{col}: close ≠ midpoint of closing quote (max err {err:.1e})")
+        if (df[f"p_{col}"].dropna() < 0).any() or (df[f"p_{col}"].dropna() > 1).any():
+            problems.append(f"{col} marginal outside [0, 1]")
+
+    # 4. Sensitivity grid: monotone, endpoints = Fréchet bounds, ρ=0 = independence
+    if not (np.all(np.diff(sens["both"]) >= -1e-12) and np.all(np.diff(sens["neither"]) >= -1e-12)
+            and np.all(np.diff(sens["a_only"]) <= 1e-12) and np.all(np.diff(sens["b_only"]) <= 1e-12)):
+        problems.append("sensitivity grid not monotone in ρ")
+    M, N = stats["a"]["p"], stats["b"]["p"]
+    if abs(float(sens["both"].iloc[0]) - max(0.0, M + N - 1.0)) > 1e-9 or abs(float(sens["both"].iloc[-1]) - min(M, N)) > 1e-9:
+        problems.append("sensitivity endpoints ≠ Fréchet bounds")
+    mid = sens.iloc[(sens["rho"].abs()).idxmin()]
+    if abs(float(mid["both"]) - M * N) > 1e-9:
+        problems.append("sensitivity at ρ=0 ≠ independence")
+
+    # 5. Stats ↔ daily ↔ cache (stats are published to 4 dp for marginals/ρ and
+    #    6 dp for outcomes, so every headline number reproduces from the others)
+    if stats["last_date"] != str(df.index[-1].date()):
+        problems.append("standoff stats last_date != daily last")
+    jt = so.joint_table(np.array(M), np.array(N), np.array(stats["rho"]))
+    indep = so.joint_table(M, N, 0.0)
+    for k in so.OUTCOMES:
+        if abs(float(jt[k]) - stats["outcomes"][k]["p"]) > 1e-5:
+            problems.append(f"stats {k} ≠ joint_table(marginals, rho)")
+        o = stats["outcomes"][k]
+        if not (o["lo"] - 1e-12 <= o["p"] <= o["hi"] + 1e-12):
+            problems.append(f"stats {k} outside its interval")
+        if abs(o["close"] - float(df[k].iloc[-1])) > 1e-5:
+            problems.append(f"stats {k} close != daily last {k}")
+        if abs(o["indep"] - float(indep[k])) > 1e-5:
+            problems.append(f"stats {k} indep benchmark mismatch")
+    if abs(sum(stats["outcomes"][k]["p"] for k in so.OUTCOMES) - 1.0) > 1e-5:
+        problems.append("stats outcomes do not sum to 1")
+    if not (stats["rho_lo"] <= stats["rho"] <= stats["rho_hi"]):
+        problems.append("stats rho outside its own interval")
+    f = stats["field"]
+    if f.get("pair_in_field") and abs(f["pair_rho"] - stats["rho"]) > 1e-4:
+        problems.append("field pair rho != headline rho")
+    if len(pairs) != f.get("n_pairs", 0):
+        problems.append("field pairs frame length != stats n_pairs")
+    if len(pairs) and not pairs["rho"].between(-1.0, 1.0).all():
+        problems.append("field pair rho outside [−1, 1]")
+
+    # 6. Determinism: the build is a pure function of the committed tick cache
+    ticks = so.load_cache()
+    if ticks is None or ticks.empty:
+        problems.append("standoff tick cache empty")
+    else:
+        _, _, _, s1 = so.build_standoff(ticks)
+        _, _, _, s2 = so.build_standoff(ticks)
+        if json.dumps(s1, sort_keys=True) != json.dumps(s2, sort_keys=True):
+            problems.append("standoff build not deterministic (two rebuilds differ)")
+        if s1["rho"] != stats["rho"]:
+            problems.append(f"stats rho {stats['rho']} != rebuild from cache {s1['rho']}")
+        if abs(s1["outcomes"]["both"]["close"] - stats["outcomes"]["both"]["close"]) > 1e-9:
+            problems.append("stats differ from rebuild from the committed cache")
+
+    # 7. Git tracking
+    untracked = [k for k, path in STANDOFF_PATHS.items()
+                 if path.exists() and not _tracked(path)]
+    if untracked:
+        problems.append(f"standoff files not tracked by git: {untracked}")
+    return problems
+
+
 def idempotency(m: Market) -> list[str]:
     """update() twice; the second run must produce byte-identical outputs
     unless new trades landed mid-check."""
@@ -292,6 +459,12 @@ def main(argv: list[str] | None = None) -> None:
             print(f"    - {prob}")
         if cm_probs:
             bad["crossmarket"] = cm_probs
+        so_probs = standoff_sanity()
+        print(("✓ " if not so_probs else "✗ ") + "standoff sanity")
+        for prob in so_probs:
+            print(f"    - {prob}")
+        if so_probs:
+            bad["standoff"] = so_probs
     if bad:
         raise SystemExit(f"selfcheck problems: {list(bad)}")
     print("all checks passed")

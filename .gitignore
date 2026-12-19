@@ -34,3 +34,8 @@ g28vix/data/KXPRESPERSON-28/*
 !g28vix/data/KXPRESPERSON-28/panel_hourly_tail.parquet
 !g28vix/data/KXPRESPERSON-28/tick_cache.parquet
 !g28vix/data/KXPRESPERSON-28/cache_meta.json
+# ── Vance–Rubio Standoff: the run event's full tick cache is the durable state
+# (~20k trades, <1 MB) — every daily row is rebuilt from it, so it is committed.
+standoff/data/KX2028RRUN-28/*
+!standoff/data/KX2028RRUN-28/tick_cache.parquet
+!standoff/data/KX2028RRUN-28/meta.json

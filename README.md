@@ -5,13 +5,15 @@ volatility indices for politics — the way the CBOE VIX prices equity-market
 uncertainty, CoBOE prices the uncertainty implied by prediction markets.
 
 The deployed page — **[coboe.streamlit.app](https://coboe.streamlit.app)** —
-shows three indices on one page:
+shows three indices on one page, plus two tabs that read contracts jointly:
 
 | Index | Event | What it measures |
 |---|---|---|
 | **D28VIX** | 2028 Democratic presidential primary | Uncertainty of the Democratic nomination |
 | **R28VIX** | 2028 Republican presidential primary | Uncertainty of the Republican nomination |
 | **G28VIX** | Next presidential election (person) | Uncertainty of who the next president is — across all parties |
+| **X28** | the three races together | Party vs. Primary entropy split and Electability Divergence |
+| **VRS** | 2028 Republican "will run" contracts | Joint odds that Vance and/or Rubio announce a campaign |
 
 Each index aggregates the full field of candidate contracts on Kalshi
 into a denoised, closed probability simplex (closing-window bid-ask
@@ -24,7 +26,12 @@ how fast the probability distribution is repricing),
 **T30/T7** (Information Tempo — realized bits/day relative to the steady-state
 martingale pace `H/(T − t)`), plus a **Cross-Market (X28)** tab decomposing
 general-election entropy into Party vs. Primary uncertainty and quantifying
-per-party Electability Divergence `D_KL(G|Party || Primary)`.
+per-party Electability Divergence `D_KL(G|Party || Primary)`, and a **Vance &
+Rubio Standoff (VRS)** tab publishing the joint odds of two 2028 "will run"
+decisions — both run, only one runs, neither runs — from the two Kalshi
+contracts' marginals and a dependence estimate read off their own co-movement
+(martingale product rule → tetrachoric ρ → Gaussian copula, with Fréchet
+bounds, block-bootstrap intervals and a ten-estimator robustness table).
 
 The page refreshes **daily, automatically** (GitHub Actions cron ≈ 7am ET →
 commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
@@ -38,12 +45,16 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 ## Repo layout
 
 ```
-├── app/coboe_dashboard.py     ← the deployed page (tabs: D28/R28/G28VIX)
+├── app/coboe_dashboard.py     ← the deployed page (tabs: D28/R28/G28VIX, X28, VRS)
 ├── pipeline/                  ← shared pipeline: kalshi client, index math,
-│                                 caches, bootstrap/update CLIs, self-checks
+│                                 caches, bootstrap/update CLIs, self-checks,
+│                                 crossmarket.py (X28) and standoff.py (VRS)
 ├── d28vix/ r28vix/ g28vix/    ← per-market data (committed caches + local raw)
 │   └── data/<EVENT>/          ← db_*.parquet + kxvix.csv committed; raw CSVs
 │                                 and *_all_trades.* stay local (gitignored)
+├── crossmarket/data/          ← X28 outputs (committed)
+├── standoff/data/             ← VRS outputs + the run event's full tick cache
+│                                 and contract metadata (committed, <2 MB)
 ├── specs/                     ← PRD companions: tech specs + decision tree
 ├── .github/workflows/daily-update.yml  ← daily refresh cron
 └── d28vix/2028presidential.ipynb ← the original research notebook (source of
@@ -58,6 +69,7 @@ python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 .venv/bin/streamlit run app/coboe_dashboard.py     # the combined page
 .venv/bin/python -m pipeline.selfcheck              # sanity checks, all markets
 .venv/bin/python -m pipeline.update                 # manual data refresh
+.venv/bin/python -m pipeline.standoff --offline     # rebuild VRS from its committed cache
 ```
 
 Rebuild a market from scratch (full-history API pull, ~10–40 min, resumable):

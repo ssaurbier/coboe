@@ -5,7 +5,8 @@ merges them with the committed tick cache, deterministically rebuilds every
 completed daily row and UTC hourly row inside the window, and rewrites caches
 + app outputs. All hourly state stays strictly in UTC (zero DST ambiguity);
 daily series stop at the last completed 24h NY calendar day while hourly
-series and the quote strip stay live through the latest tick.
+series and the quote strip stay live through the latest tick. The run then
+rebuilds the cross-market (X28) and Vance–Rubio Standoff (VRS) outputs.
 
   .venv/bin/python -m pipeline.update                  # all markets, now
   .venv/bin/python -m pipeline.update --market d28vix
@@ -17,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from . import cache, crossmarket, kalshi
+from . import cache, crossmarket, kalshi, standoff
 from . import index as ix
 from . import outputs
 from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, Market
@@ -271,6 +272,11 @@ def main(argv: list[str] | None = None) -> None:
         crossmarket.build_and_write()
     except Exception as e:                          # noqa: BLE001
         print(f"crossmarket: FAILED {type(e).__name__}: {e}")
+    # Refresh the Vance–Rubio Standoff joint (its own event; independent of the 3)
+    try:
+        standoff.build_and_write()
+    except Exception as e:                          # noqa: BLE001
+        print(f"standoff: FAILED {type(e).__name__}: {e}")
     print(f"done · {kalshi.rate_report()}")
 
 
