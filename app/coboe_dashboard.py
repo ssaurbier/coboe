@@ -367,6 +367,10 @@ div[data-testid="stSelectbox"] input[type="text"] {
     font: 600 18px/1.3 'Source Sans 3', sans-serif; color: NAVYTEXT_X;
     margin: 20px 0 6px; padding-top: 14px; border-top: 1px solid GRID_X;
 }
+.about-h4 {
+    font: 600 15.5px/1.35 'Source Sans 3', sans-serif; color: INK_X;
+    margin: 16px 0 4px;
+}
 .st-key-about_panel p, .st-key-about_panel li {
     font: 400 14.5px/1.7 'Open Sans', sans-serif; color: INK_X;
 }
@@ -1096,45 +1100,83 @@ above). Nothing here is investment advice.
 
 
 # ── about tab ────────────────────────────────────────────────────────────────
+def _about_h4(text: str) -> None:
+    st.markdown(f'<div class="about-h4">{text}</div>', unsafe_allow_html=True)
+
+
 def render_about_panel() -> None:
     with st.container(key="about_panel"):
         st.markdown('<div class="about-h2">Summary</div>', unsafe_allow_html=True)
         st.markdown(
-            "We built this volatility index to explore how much uncertainty exists "
-            "on a day-to-day basis in the 2028 U.S. presidential race across the "
-            "Democratic primary (D28VIX), the Republican primary (R28VIX), and "
-            "the general election (G28VIX), to the extent that prediction-market "
-            "prices aggregate information from Kalshi's trade stream. Because no "
-            "public options chain exists for these contracts, we use a model-free "
-            "information-theoretic methodology grounded in Bregman martingale "
-            "conservation laws across the full probability simplex, paired with "
-            "Fisher–Rao geodesic realized repricing speed."
+            """
+CoBOE measures how uncertain the 2028 U.S. presidential race is, and how fast the market is changing its mind. We publish three indices — **D28VIX** for the Democratic primary, **R28VIX** for the Republican primary, and **G28VIX** for the general election — each computed from every trade on Kalshi's candidate contracts, plus a **Cross-Market (X28)** tab that reads the three races together. The strip at the top of every tab shows each index's latest value and daily change.
+
+The CBOE's VIX reads uncertainty out of an options chain. A political race has no options chain — only win contracts — so each index is computed directly from the candidates' prices, using the arithmetic of information (bits and entropy) rather than a fitted forecasting model.
+
+For background on information theory, see [Shannon entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) — a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
+
+**Quick Variable Explanations** is written for everyone. **Complete Variable Explanations**, further down, gives the full definitions for specialists.
+"""
         )
 
         st.markdown(
             '<div class="about-h3">Quick Variable Explanations</div>',
             unsafe_allow_html=True,
         )
+        _about_h4("The one idea behind everything: bits")
         st.markdown(
             r"""
-For background on information theory, see [Shannon entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) — a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
+Every index on this page measures **uncertainty**, and uncertainty is counted in **bits**. One bit is the suspense of a single fair coin flip: you don't know the answer now, and learning the answer later delivers exactly one bit of information. Two evenly matched candidates hold one coin flip's worth of suspense (1 bit), eight evenly matched candidates hold three (3 bits), and a decided race holds none (0 bits). A strong frontrunner leaves only a fraction: with one candidate at 90%, the race keeps just 0.47 bits of suspense.
 
-- **VIX-E (Shannon Dispersion):**
-  - **Definition:** Takes the denoised, devigged probability distribution across the field (plus any explicit unlisted-candidate residual), computes unnormalized Shannon entropy $H(\hat{p})$, and maps it onto a 0–100 scale via $100 \times (1 - e^{-H(\hat{p})}) = 100 \times (1 - 1/{}^1D)$, where ${}^1D = e^H = 2^{H_{\text{bits}}}$ is the *effective number of equally likely candidates*. `0` = completely settled on one winner; `50` = a 2-way tie; `90` = a 10-way tie.
-  - **Why it matters:** Captures total field-wide uncertainty without breaking when Kalshi lists dozens of sub-penny longshot contracts. Unlike dividing by $\ln N$, adding 0.1¢ vanity tickers cannot artificially push VIX-E downward.
-- **VIX-V (Gini–Simpson Variance Budget):**
-  - **Definition:** Measures how much total squared probability movement remains mathematically guaranteed before settlement on a 0–100 scale: $100 \times (1 - \sum \hat{p}_i^2) = 100 \times \sum \hat{p}_i(1 - \hat{p}_i) = 100 \times (1 - 1/{}^2D)$, where ${}^2D$ is the effective number of *serious* contenders. Equivalently, it is the percentage chance that two independent draws from the market's odds pick different winners (ceiling $100(1 - 1/N)$ — e.g., 50 in a 2-way tie).
-  - **Why it matters:** Squaring probabilities heavily weights top contenders and nearly ignores tiny longshots. VIX-E and VIX-V share the exact same scale with $\text{VIX-V} \le \text{VIX-E}$ always holding — so the gap $(\text{VIX-E} - \text{VIX-V})$ cleanly isolates how much uncertainty lives in the longshot tail versus the frontrunners.
-- **RV7 / RV30 (Fisher–Rao Realized Velocity):**
-  - **Definition:** Measures how fast the entire probability distribution is moving day-to-day using the Fisher–Rao geodesic step distance on the probability simplex, smoothed with exponential decay (7-day and 30-day spans) and annualized over a 365-day calendar (in radians / $\sqrt{\text{year}}$).
-  - **Why it matters:** While VIX-E and VIX-V measure *how undecided* the race is today (forward-looking level), RV7 and RV30 measure *how fast beliefs have actually been repricing* (backward-looking velocity) — including candidate-for-candidate swaps that leave E and V almost unchanged. Smooth exponential weighting reacts immediately to shocks (debates, withdrawals, major polls) and decays gracefully without rectangular window-cliff artifacts.
-- **T7 / T30 (Information Tempo):**
-  - **Definition:** Realized EWMA information arrival (in bits/day) divided by the steady-state implied pace needed to settle remaining entropy by contract resolution ($H_{\text{bits}} / (T - t)$), reported as a dimensionless multiple (`× pace`).
-  - **Why it matters:** Puts realized speed in context of *how much uncertainty remains* and *how much time is left* (just as options desks compare realized volatility against implied volatility). `1.0×` is exact steady-state martingale pace; values well above `1.0×` reflect active repricing bursts or excess belief churn; values below `1.0×` signal a quiet, "coiled" market waiting for a catalyst.
-- **Cross-Market Indices (X28 Tab — Party vs. Primary & Electability Divergence):**
-  - **Party vs. Primary Split (`G28-SPLIT` / `H₂`):** Uses the exact Chain Rule of Entropy to split `G28VIX` into *two-party general-election uncertainty* versus *within-party primary chaos*.
-  - **Electability Divergence (`ELECT-KL`):** Measures in bits how differently the general-election market ranks each party's candidates relative to that party's primary market — `0` if every contender has equal general-election win odds, and higher when the market prices an "electability gap" between primary frontrunners and challengers.
-- **N.B.:** Day-to-day changes in E and V move closely together because both summarize the same closed simplex; their *spread* (`E − V`) separates tail breadth from top-tier concentration. By contrast, E/V (uncertainty level), RV7/RV30 (repricing speed), T7/T30 (time-normalized pace), and X28 (cross-market structure) capture genuinely distinct dimensions of political information.
+The idea that makes all of this work is that **the uncertainty in a race today is the same quantity as the information its result will reveal**. That is why "how uncertain is this race?" can be read straight off market prices, without any guess about what will happen.
+
+Bits also add up. The suspense in a two-stage question — first which party, then which candidate — is simply the suspense of each stage added together. The cross-market indices rely on this.
+"""
+        )
+        _about_h4("Market tab readings: D28VIX, R28VIX and G28VIX")
+        st.markdown(
+            r"""
+Each race's tab publishes the same six readings, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, and so on).
+
+- **E — how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 ruler. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, longshots included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the ruler is fixed, listing a new longshot contract can only nudge E up, never down.
+
+- **V — how many candidates really have a chance?** V uses the same ruler and the same anchor points, but concentrates on the candidates with genuine chances. Picture it as a bet: two people each pick a winner at random, weighted by the market's odds. V is the percentage chance they pick *different* people — 50 in a two-way tie, 90 in a ten-way tie, 0 in a settled race. A 1¢ longshot is almost never picked, so it barely moves V. Read the two together: when E and V sit close, the odds are spread fairly evenly; when E is well above V, a few frontrunners hold most of the chances and the rest is a long tail of longshots.
+
+- **RV7 / RV30 — how fast are beliefs changing?** E and V are today's snapshot; RV is the speedometer. Each day it measures how far the *whole set of odds* moved, treating the field as one connected system (a gain for one candidate is a loss for the others), then smooths those daily moves over roughly the past week (**RV7**) or month (**RV30**). A candidate doubling from 1¢ to 2¢ counts as a real move; a one-point wobble at 50¢ barely registers. **Higher means a market actively repricing on news; lower means quiet. RV7 above RV30 is a fresh burst, and RV7 below RV30 is a market calming down.** RV's scale is not a percentage, so read it against its own history and across the three races.
+
+- **T7 / T30 — is the market ahead of schedule or behind?** Tempo judges the recent speed of change against the speed the race *needs*. A set amount of suspense is left (in bits) and a set number of days remain until the election, which implies the even pace at which news would have to arrive to resolve everything on time. Tempo is the actual recent pace divided by that even pace, over roughly a week (**T7**) or a month (**T30**). **1.0×, the dotted line on the chart, is exactly on schedule. Above 1.0× the market is moving faster than the calendar requires: heavy news flow, and some churning back and forth. Below 1.0× it is a quiet, "coiled" market that will have to do more of its resolving later.** Values above 1.0× are common while the election is still far off.
+
+Put together: E and V say how undecided the race is, RV how fast beliefs are moving, and T whether that speed is ahead of or behind the schedule the calendar requires.
+"""
+        )
+        _about_h4("Cross-market readings: X28 tab")
+        st.markdown(
+            r"""
+These indices combine the three races to answer questions no single race can: how much of the general election's suspense is about *which party* and how much about *which person*, and whether some nominees would be stronger than others.
+
+- **G28-SPLIT — which party, or which person?** G28-SPLIT breaks the general election's total suspense into its two natural questions and plots both in bits. **Party/Bloc** is "which party wins the presidency?" and **Primaries** is "who, inside that party, is the candidate?" The two lines always add up to **Total G28**. When most of the total sits in the Primaries line, the nominations are the big unknown; as nominees lock in, the suspense shifts to the party question.
+
+- **G28-PARTY — is the general election a toss-up?** G28-PARTY is the headline number on the tab. It keeps only one question — Democrat or Republican? — and scores it from **0 to 1 bit: 1.00 is a perfect 50/50 toss-up and 0.00 means one party is a lock.** It is a competitiveness meter, not a direction indicator: a 64%-to-36% lead still reads 0.94, because a race that lopsided remains almost a coin flip in terms of suspense. For who is ahead, use the **Dem / Rep two-party share** shown beside it.
+
+- **ELECT-KL — do the general-election and primary markets rank a party's candidates differently?** For each party, ELECT-KL compares how the party's primary market rates its candidates with how the general-election market rates the same people. If every candidate were seen as equally electable, the two rankings would match and the reading would be **0**. Anything higher means the market expects some candidates to do better in the general election than others — an *electability gap*. Readings are small (hundredths of a bit), so compare the two parties and watch the trend. The table under the chart shows the idea candidate by candidate: **P(Pres | Nom)** is the implied chance of winning the presidency *if* nominated.
+
+- **TEMPO-ALL — which race is moving fastest?** TEMPO-ALL puts the 30-day Information Tempo of all three races on one chart, each scored against its own schedule.
+
+- **The other readouts on this tab.** **Party Share of G28** is the share of the general election's total suspense that is about which party rather than which candidate, and **Within-Party Primary** is the rest. **Combined Elect. KL** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
+"""
+        )
+        _about_h4("Reading the quote strip and readout")
+        st.markdown(
+            r"""
+- **Last Price** is the latest value of E: live through the most recent trade when today's hours are in, otherwise the last completed day's close. **1D Change** compares it with the prior completed day's close (it is labelled *Intraday Change* when live hours are included). **Open** is that prior close carried into midnight, and **High** and **Low** are the day's extremes of the hourly E series.
+
+- **52-Week and All-Time High / Low** are E's extremes over the past year and over the full history. **Candidates priced** is the number of candidates with a nonzero price.
+
+- **Entropy (bits), ¹D and ²D** are the raw numbers behind E and V: the bit count, its "equally matched candidates" equivalent (¹D), and V's "candidates with a real chance" equivalent (²D).
+
+- **Information pace** shows the two speeds behind Tempo — the even pace (implied) and the recent actual pace (realized), in bits per day — with the days left until the market resolves.
+
+- **Volume** is money actually at risk, not raw trade size. Each contract is weighted by the price of its less likely side, so a 1¢ longshot counts for about a cent and a 50¢ toss-up for about fifty cents. That keeps floods of cheap longshot trading from drowning out the genuine two-way markets.
 """
         )
 
@@ -1142,74 +1184,122 @@ For background on information theory, see [Shannon entropy](https://en.wikipedia
             '<div class="about-h3">Complete Variable Explanations</div>',
             unsafe_allow_html=True,
         )
+        _about_h4("1. From trades to a closed probability field")
         st.markdown(
             r"""
-**Methodology — Denoised Probability Field & Closed Simplex:** The CBOE VIX extracts model-free 30-day implied variance from a strip of S&P 500 options across strikes, $\sigma^2_{\text{VIX}} = \frac{2}{T}\sum_i \frac{\Delta K_i}{K_i^2}e^{rT}Q(K_i) - \frac{1}{T}(F/K_0 - 1)^2$. Kalshi political markets have no options strip or term structure of expiries — only mutually exclusive binary winner-take-all contracts settling in $\{0,1\}$ at a fixed date (2028-11-07 for primaries; post-inauguration ~2029-01-21 for the general). To extract clean, model-free probability distributions from raw trades:
+Every index is a function of one object: a probability distribution $\hat p_t$ over the candidates in a race, one per completed New York calendar day (and per UTC hour for the intraday series).
 
-1. *Microstructure-denoised closing prices:* Single last-trade prints bounce between YES-ask (`taker_side = "yes"`) and YES-bid (`taker_side = "no"`), which substantially inflates raw close-to-close volatility. For each candidate and completed `America/New_York` calendar day (and each UTC hour for intraday series), we take trades in the final 1-hour closing window before the candidate's last trade and compute the side-balanced bid-ask midpoint $\frac{1}{2}(p_{\text{ask}}^{\text{last}} + p_{\text{bid}}^{\text{last}})$ whenever both sides printed with a valid non-crossed spread, falling back to closing-window VWAP during one-sided news moves. Untraded markets stand at their last denoised price (forward-filled after first trade; settled-NO zero prices are excluded).
-2. *Closed-simplex normalization (Power devigging + unlisted residual):* Let $S_t = \sum_{p_{i,t} > 0} p_{i,t}$ be the raw price sum across active listed candidates.
-   - **Overround ($S_t > 1$):** Because multi-candidate overround concentrates disproportionately in longshots (tick floors and favorite–longshot bias), naive proportional division shrinks favorites too much and leaves tail contracts overweighted. Instead, we apply **Power devigging** — solving for the unique exponent $\gamma_t > 1$ such that $\sum_i p_{i,t}^{\gamma_t} = 1$ and setting $\hat{p}_{i,t} = p_{i,t}^{\gamma_t}$ (preferentially compressing inflated longshot tails).
-   - **Underround ($S_t < 1$):** Kalshi lists no "Other / Field" contract, so $S_t < 1$ reflects genuine probability mass on unlisted candidates (and/or multi-year funding discounting). Rather than scaling listed candidates up and erasing unlisted uncertainty, we keep $\hat{p}_{i,t} = p_{i,t}$ and carry an explicit residual outcome $\hat{p}_{\text{other},t} = 1 - S_t$. By Shannon's grouping axiom, treating unlisted mass as a single residual atom yields an exact model-free lower bound on true entropy, and the mapping $p \mapsto \hat{p}$ is completely continuous across $S_t = 1$.
-3. *Completed NY days & symmetric risk volume:* Daily panels and RV include **completed 24-hour `America/New_York` calendar days only**, preventing incomplete morning sessions from distorting daily volume bars or daily volatility; hourly series (stored internally in UTC to avoid DST ambiguity) and the quote strip stay live through the latest tick. Volume bars report **symmetric minority-side risk dollars**, $\min(p, 1 - p)\cdot\text{count}$, which suppresses sub-penny longshot contract churn while remaining symmetric between YES and NO once any candidate exceeds 50%.
+- *Denoised closing price.* Kalshi's last trade alternates between a buy at the ask (`taker_side = "yes"`) and a sell at the bid (`taker_side = "no"`), so raw close-to-close changes are dominated by bid–ask bounce. For each candidate we instead use the midpoint of the last YES-taker and last NO-taker prints in the closing window (the hour before the candidate's last trade of the day), whenever both exist with a non-crossed spread no wider than $\max(0.05,\,p/2)$; otherwise the window's VWAP. Prices are forward-filled after first trade and non-positive prices are treated as untraded.
 
-**Unifying Framework — Bregman Martingale Conservation:** For any strictly convex potential $\phi(\hat{p})$ on the probability simplex with associated Bregman divergence $B_\phi(q \| p) = \phi(q) - \phi(p) - \langle \nabla\phi(p), q - p\rangle$, a martingale belief process $\hat{p}_t$ terminating at a one-hot winner $e_W$ at time $T$ satisfies the exact path-independent conservation law:
+- *Closing the simplex.* Kalshi lists no "field" contract, so the prices do not sum to one. With $S_t=\sum_i p_{i,t}$:
+  - **Overround ($S_t>1$): power devigging.** Take the unique $\gamma_t>1$ with $\sum_i p_{i,t}^{\gamma_t}=1$ and set $\hat p_{i,t}=p_{i,t}^{\gamma_t}$. This rescales every pairwise log-odds ratio by the same $\gamma_t$, so rankings are preserved, and because $x\mapsto x^\gamma$ bites hardest near zero it removes the excess mainly from longshots, where tick floors and favorite–longshot bias put it. Proportional devigging would instead shrink favorites too much and leave the tail overweighted.
+  - **Underround ($S_t<1$): explicit residual.** Keep $\hat p_{i,t}=p_{i,t}$ and add one atom $\hat p_{\text{other},t}=1-S_t$ for unlisted candidates (or funding discounting). Merging every unlisted name into a single atom can only lower entropy (Shannon's grouping axiom), so the result is a model-free lower bound on true uncertainty, and the mapping stays continuous across $S_t=1$.
 
-$$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} B_\phi(\hat{p}_s \,\|\, \hat{p}_{s-1}) \;\Big|\; \mathcal{F}_t\right] = \mathbb{E}^{\mathbb{Q}}[\phi(e_W) \mid \mathcal{F}_t] - \phi(\hat{p}_t)$$
+- *Completed days.* Daily series and RV use completed 24-hour New York days only, so a partial session never enters a daily bar; the hourly series (stored in UTC) and the quote strip stay live through the latest tick.
 
-*(Caveat: exact martingale pricing assumes zero net funding/discount wedge over the remaining horizon $T - t$; with a positive shadow discount rate $r > 0$, raw binary prices are slightly discounted submartingales under $\mathbb{Q}$, while forward-normalized probabilities remain martingales under the $T$-forward measure provided the candidate slate is exhaustive.)* Choosing $\phi(\hat{p}) = -H(\hat{p})$ and $\phi(\hat{p}) = \|\hat{p}\|_2^2$ directly generates both implied level indices:
+- *Volume.* Each trade is weighted $\min(p,1-p)\cdot\text{count}$, the capital genuinely at risk on a binary contract. It is symmetric between YES and NO and stops sub-penny longshot churn from dominating. Volume is context only; no index takes it as an input.
 
-- **VIX-E (Shannon Dispersion Index & KL Conservation Budget):**
-  - **Definition:** Computed from the unnormalized Shannon entropy $H(\hat{p}_t)$ of the closed simplex $\hat{p}_t$:
+The daily downloads carry $S_t$, $\gamma_t$ and $\hat p_{\text{other},t}$ as `field_sum_raw`, `devig_gamma` and `other_mass`.
+"""
+        )
+        _about_h4("2. The identity behind the level indices")
+        st.markdown(
+            r"""
+If prices are martingales, $\mathbb E[\hat p_s\mid\mathcal F_{s-1}]=\hat p_{s-1}$, ending at the winner $e_W$ at $T$, then for any strictly convex $\phi$, with Bregman divergence $B_\phi(q\,\|\,p)=\phi(q)-\phi(p)-\langle\nabla\phi(p),\,q-p\rangle$:
 
-    $$\displaystyle H(\hat{p}_t) = -\sum_{\hat{p}_{i,t} > 0} \hat{p}_{i,t}\ln \hat{p}_{i,t}, \qquad {}^1D_t = e^{H(\hat{p}_t)} = 2^{H_{\text{bits}}(\hat{p}_t)}, \qquad \text{VIX-E}_t = 100\!\left(1 - e^{-H(\hat{p}_t)}\right) = 100\!\left(1 - \frac{1}{{}^1D_t}\right)$$
+$$\mathbb E\Big[\sum_{s=t+1}^{T} B_\phi(\hat p_s\,\|\,\hat p_{s-1})\,\Big|\,\mathcal F_t\Big]=\mathbb E[\phi(e_W)\mid\mathcal F_t]-\phi(\hat p_t)$$
 
-    (Unnormalized entropy in bits, $H(\hat{p}_t)/\ln 2$, and the effective field size ${}^1D_t$ are also reported in the readout.)
-  - **Why this model & how changes affect it:** Setting $\phi(\hat{p}) = -H(\hat{p})$ in the Bregman identity yields the exact **KL information conservation law**:
+The total belief revision ahead of the market is fixed, in expectation, by today's distribution. E and V are this budget under $\phi=-H$ and $\phi=\|\cdot\|_2^2$, and T's denominator is the same identity expressed per day. It is exact only for true martingales: funding costs or discounting over a multi-year horizon make raw prices drift upward unless they are normalized.
+"""
+        )
+        _about_h4("3. Per-market indices")
+        st.markdown(
+            r"""
+**E — Shannon dispersion**
 
-    $$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} D_{\text{KL}}(\hat{p}_s \,\|\, \hat{p}_{s-1}) \;\Big|\; \mathcal{F}_t\right] = H(\hat{p}_t)$$
+- *Mechanical:* $H_t=-\sum_{\hat p_{i,t}>0}\hat p_{i,t}\ln\hat p_{i,t}$, ${}^1D_t=e^{H_t}$ and
 
-    Unnormalized $H(\hat{p}_t)$ is therefore the exact expected cumulative KL information arrival remaining before resolution. Mapping $H \mapsto 100(1 - e^{-H})$ keeps VIX-E bounded on $[0, 100)$ without dividing by $\ln N_t$ — making it strictly monotone in $H$, invariant to Kalshi listing new sub-penny contracts, and directly commensurable with VIX-V.
-- **VIX-V (Gini–Simpson Index / L2 Martingale Variance Budget):**
-  - **Definition:** Computed on the same closed simplex $\hat{p}_t$:
+  $$\text{E}_t=100\,\big(1-e^{-H_t}\big)=100\,\Big(1-\frac{1}{{}^1D_t}\Big)$$
 
-    $$\displaystyle {}^2D_t = \frac{1}{\sum_i \hat{p}_{i,t}^2}, \qquad \text{VIX-V}_t = 100\!\left(1 - \sum_i \hat{p}_{i,t}^2\right) = 100\sum_i \hat{p}_{i,t}(1 - \hat{p}_{i,t}) = 100\!\left(1 - \frac{1}{{}^2D_t}\right)$$
+  Raw $H$ in bits and ${}^1D_t$ are reported alongside.
+- *Information-theoretic:* $\phi=-H$ makes $B_\phi$ the KL divergence, so the identity reads
 
-  - **Why this model & how changes affect it:** Setting $\phi(\hat{p}) = \|\hat{p}\|_2^2$ in the Bregman identity gives the exact **L2 quadratic-variation budget**:
+  $$\mathbb E\Big[\sum_{s=t+1}^{T} D_{KL}(\hat p_s\,\|\,\hat p_{s-1})\,\Big|\,\mathcal F_t\Big]=H_t$$
 
-    $$\displaystyle \mathbb{E}^{\mathbb{Q}}\!\left[\sum_{s=t+1}^{T} \|\hat{p}_s - \hat{p}_{s-1}\|_2^2 \;\Big|\; \mathcal{F}_t\right] = \sum_i \hat{p}_{i,t}(1 - \hat{p}_{i,t})$$
+  $H_t$ is the expected KL information flow between now and resolution, the market's remaining information budget, and ${}^1D_t$ is its perplexity: the number of equally likely candidates that would carry the same uncertainty. E places that on a 0–100 scale with fixed anchors (0, 50 and 90 at a 1-, 2- and 10-way tie). Nothing is divided by the field size, so E's scale does not depend on how many contracts are listed, and a new listing, which only ever adds uncertainty, can only raise E.
 
-    This equals the expected sum of squared Euclidean simplex steps remaining before settlement (i.e., the trace of the terminal multinomial covariance matrix, or $100 \times (1 - \text{HHI})$). Note that on $N$ active outcomes its ceiling is $100(1 - 1/N)$ — for instance, a 50/50 two-person race has a maximum VIX-V of `50`, while a 10-way tie reaches `90`. By Jensen's inequality (${}^1D_t \ge {}^2D_t$), **$0 \le \text{VIX-V}_t \le \text{VIX-E}_t < 100$ always holds**, and the non-negative gap $\text{VIX-E}_t - \text{VIX-V}_t$ measures pure tail dispersion beyond the top contenders.
-- **RV7 / RV30 (Annualized EWMA Fisher–Rao Geodesic Simplex Velocity):**
-  - **Definition:** For each consecutive pair of completed NY days on the closed simplex $\hat{p}_t$, compute the exact Fisher–Rao geodesic step distance (in radians):
+**V — Gini–Simpson**
 
-    $$\displaystyle d_t = 2\arccos\!\left(\operatorname{clip}_{[0,1]}\!\sum_i \sqrt{\hat{p}_{i,t}\,\hat{p}_{i,t-1}}\right) \in [0, \pi]$$
+- *Mechanical:*
 
-    Squared daily geodesic steps $d_t^2$ are smoothed with an exponentially weighted moving average (zero-mean RMS, spans $k \in \{7, 30\}$ days, minimum 4 and 10 observations) and annualized over a 365-day calendar:
+  $$\text{V}_t=100\Big(1-\sum_i\hat p_{i,t}^2\Big)=100\sum_i\hat p_{i,t}\big(1-\hat p_{i,t}\big)=100\Big(1-\frac{1}{{}^2D_t}\Big),\qquad {}^2D_t=\frac{1}{\sum_i\hat p_{i,t}^2}$$
 
-    $$\displaystyle \text{RV}_{k,t} = \sqrt{\operatorname{EWMA}_k(d^2)_t \cdot 365} \qquad [\text{radians}/\sqrt{\text{year}}]$$
+- *Information-theoretic:* $\phi=\|\cdot\|_2^2$ makes $B_\phi$ the squared Euclidean distance, so
 
-  - **Why this model & how changes affect it:**
-    1. *Information-geometrically canonical:* By Čencov's theorem, Fisher–Rao is the unique coordinate-invariant Riemannian metric on the probability simplex. For small belief updates, $d_t^2 \approx \sum_i \frac{(\Delta \hat{p}_i)^2}{\hat{p}_i} \approx 2\,D_{\text{KL}}(\hat{p}_t \| \hat{p}_{t-1}) = (2\ln 2)\,D_{\text{KL}}^{\text{bits}}(\hat{p}_t \| \hat{p}_{t-1})$, directly connecting RV to the KL information budget $H(\hat{p}_t)$ ($\text{RV}^2 / (2\ln 2)$ approximates annualized bits/year of belief movement).
-    2. *No sub-penny blow-up or arbitrary clipping:* Unlike univariate log-odds volatility — whose variance explodes as $1/[p(1-p)]^2$ near 0 and requires arbitrary probability clips — Fisher–Rao scales as $(\Delta p)^2/p$, naturally stays well-behaved down to $p = 0$, and jointly respects the simplex constraint $\sum \hat{p}_i = 1$ across all candidates at once.
-    3. *Zero-mean EWMA vs. demeaned rolling windows:* Using zero-mean RMS avoids subtracting genuine multi-day repricing trends (which demeaned sample standard deviation removes), while exponential decay responds immediately to discrete news shocks (such as candidate withdrawals) and decays smoothly without the abrupt day-8 / day-31 cliff artifacts of rectangular rolling windows.
-- **T7 / T30 (Information Tempo — Realized vs. Implied KL Pace):**
-  - **Definition:** From the Bregman KL conservation law $\mathbb{E}^{\mathbb{Q}}[\sum_{s>t} D_{\text{KL}}^{\text{bits}}(\hat{p}_s \| \hat{p}_{s-1}) \mid \mathcal{F}_t] = H_{\text{bits}}(\hat{p}_t)$, the steady-state implied information arrival pace required to resolve remaining uncertainty by contract resolution date $T$ is $\lambda_{\text{imp},t} = H_{\text{bits}}(\hat{p}_t) / \max((T - t)_{\text{days}}, 1)$ (bits/day). Daily realized belief updates are measured via $I_t = 4\,\text{JSD}_{\text{bits}}(\hat{p}_t, \hat{p}_{t-1})$ — bounded, finite even when new candidates enter from zero, and asymptotically identical to $D_{\text{KL}}^{\text{bits}}(\hat{p}_t \| \hat{p}_{t-1})$ for small steps — and EWMA-smoothed over $k \in \{7, 30\}$ days:
+  $$\mathbb E\Big[\sum_{s=t+1}^{T}\|\hat p_s-\hat p_{s-1}\|_2^2\,\Big|\,\mathcal F_t\Big]=\sum_i\hat p_{i,t}\big(1-\hat p_{i,t}\big)$$
 
-    $$\displaystyle \lambda_{\text{real},k,t} = \operatorname{EWMA}_k\!\left(4\,\text{JSD}_{\text{bits}}(\hat{p}_s, \hat{p}_{s-1})\right)_t, \qquad \text{T}_{k,t} = \frac{\lambda_{\text{real},k,t}}{\lambda_{\text{imp},t}} \qquad [\times\text{ implied pace}]$$
+  $\text{V}_t/100$ is the expected sum of squared steps of the probability vector before settlement — the "variance budget" of the chart label — equivalently the trace of the terminal multinomial covariance, $1-\text{HHI}$, or the probability that two odds-weighted draws disagree on the winner. Because ${}^1D_t\ge{}^2D_t$, $0\le\text{V}_t\le\text{E}_t<100$, with equality only for a uniform field. The gap is the uncertainty in the longshot tail beyond the top contenders.
 
-  - **Why this model & how changes affect it:** Tempo turns abstract velocity into a dimensionless **realized-to-implied pace ratio**. Under constant-rate frictionless Bayesian updating, $\mathbb{E}[T] = 1.0\times$; empirical prediction markets routinely trade above $1\times$ during long horizons (reflecting excess belief movement / rumor churn, Augenblick & Rabin 2021) and compress as $(T - t)$ shrinks unless news accelerates proportionally.
-- **Cross-Market Indices (X28 Tab — Hierarchical Decomposition & Electability Divergence):**
-  - **Hierarchical Entropy Decomposition (Chain Rule of Entropy):** Partitioning G28VIX's closed simplex into mutually exclusive blocs $B \in \{\text{Dem}, \text{Rep}, \text{Other}\}$ (where every named G28VIX candidate maps cleanly to either D28VIX or R28VIX, plus the explicit unlisted residual) yields the exact identity:
+**RV7 / RV30 — Fisher–Rao velocity**
 
-    $$\displaystyle H(\text{Winner}) = \underbrace{H(P_{\text{Dem}}, P_{\text{Rep}}, P_{\text{Other}})}_{\text{Inter-Party / Bloc Uncertainty } H_{\text{bloc}}} + \underbrace{\sum_{b} P_b\,H(\text{Candidate} \mid b)}_{\text{Within-Party Uncertainty } H_{\text{within}}}$$
+- *Mechanical:* score each consecutive daily pair by the geodesic distance
 
-    We also track pure two-party toss-up entropy $H_2\!\big(P_{\text{Dem}} / (P_{\text{Dem}} + P_{\text{Rep}})\big) \in [0, 1]$ bit. Over a multi-year cycle, this shows when general-election uncertainty shifts from primary fragmentation ($H_{\text{within}}$) to a tight two-party general election ($H_2 \to 1$).
-  - **Electability Divergence (Cross-Market KL):** By Bayes' theorem, $P(\text{Pres} = i \mid \text{Party}) \propto P(\text{Nom} = i)\cdot P(\text{Win Gen} \mid \text{Nom} = i)$. Comparing G28's conditional distribution within each party against that party's primary distribution over overlapping active candidates yields:
+  $$d_t=2\arccos\Big(\sum_i\sqrt{\hat p_{i,t}\,\hat p_{i,t-1}}\Big)\in[0,\pi],\qquad \text{RV}_{k,t}=\sqrt{365\cdot\operatorname{EWMA}_k\!\left(d^2\right)_t}$$
 
-    $$\displaystyle \text{ELECT-KL}_{\text{Party},t} = D_{\text{KL}}^{\text{bits}}\!\left(\hat{p}_{G \mid \text{Party},t} \;\Big\|\; \hat{p}_{\text{Primary},t}\right)$$
+  for $k\in\{7,30\}$ (minimum 4 and 10 observations), in $\text{radians}/\sqrt{\text{year}}$.
+- *Information-theoretic:* by Čencov's theorem Fisher–Rao is the only Riemannian metric on the simplex that is invariant under sufficient statistics, so it scores the field's move as one constrained object rather than candidate by candidate. For small steps $d_t^2\approx\sum_i(\Delta\hat p_i)^2/\hat p_i\approx 2\,D_{KL}(\hat p_t\,\|\,\hat p_{t-1})$, which ties it to E's budget: $\text{RV}^2/(2\ln 2)$ is approximately annualized bits of KL flow. The same form explains its behavior at the edges: a move from 1¢ to 2¢ counts as real, a one-point wobble at 50¢ barely registers, and nothing blows up or needs clipping at $\hat p=0$.
+- *Smoothing:* zero-mean RMS, because a multi-day repricing trend is signal rather than a mean to subtract; exponential weights react at once to a discrete shock (a withdrawal, a debate) and fade without the day-8 and day-31 cliffs of a rectangular window; 365 because these markets trade weekends.
 
-    This equals **0 bits** if and only if every contender in that party has identical implied general-election win odds, and rises whenever markets price a wide gap in conditional electability $P(\text{Pres} \mid \text{Nom}) = \hat{p}_{G,i} / \hat{p}_{\text{Primary},i}$ between primary leaders and challengers.
-- **How the readings work together:** VIX-E and VIX-V are Hill-number transforms of order $q \to 1$ and $q = 2$ on the same closed simplex, so their day-to-day changes move closely together; their difference $(\text{VIX-E} - \text{VIX-V} \ge 0)$ cleanly isolates tail breadth from frontrunner concentration. Meanwhile, E and V are forward-looking *uncertainty levels*, RV7 and RV30 measure backward-looking *belief-repricing velocity*, T7 and T30 normalize that speed against *time and uncertainty remaining*, and the Cross-Market tab connects all three races into a single party-versus-primary and electability picture.
+**T7 / T30 — Information Tempo**
+
+- *Mechanical:*
+
+  $$\lambda_{\text{imp},t}=\frac{H^{\text{bits}}_t}{\max(T-t,\,1)},\qquad \lambda_{\text{real},k,t}=\operatorname{EWMA}_k\big(4\,\text{JSD}_{\text{bits}}(\hat p_s,\hat p_{s-1})\big)_t,\qquad \text{T}_{k,t}=\frac{\lambda_{\text{real},k,t}}{\lambda_{\text{imp},t}}$$
+
+  where $T$ is the contract's resolution date.
+- *Information-theoretic:* the identity above says $H^{\text{bits}}_t$ bits of KL flow are still to come, so $\lambda_{\text{imp}}$ is the pace that spreads them evenly to resolution. The numerator uses Jensen–Shannon divergence because it is symmetric, bounded in $[0,1]$ bit, and finite when a candidate enters from zero — where one-step KL does not exist — while $4\,\text{JSD}\to D_{KL}$ as steps shrink.
+- *Reading:* $1.0\times$ is even pace. Above it, the recent pace would overshoot the remaining budget if sustained: movement in excess of what resolution requires (excess belief movement; Augenblick & Rabin 2021), typical at long horizons. Below it, the market will have to move faster later, in expectation, than it is moving now.
+"""
+        )
+        _about_h4("4. Cross-market indices (X28)")
+        st.markdown(
+            r"""
+Every G28VIX candidate is matched by name to D28VIX or to R28VIX; names in neither, names in both, and the residual atom go to Other. The series run over the days all three markets share.
+
+**G28-SPLIT — chain-rule decomposition.** With $P_b=\sum_{i\in b}\hat p^G_i$ for $b\in\{\text{Dem},\text{Rep},\text{Other}\}$:
+
+$$H(G)=\underbrace{H(P_{\text{Dem}},P_{\text{Rep}},P_{\text{Other}})}_{\text{Party/Bloc}}+\underbrace{\sum_b P_b\,H\big(\hat p^G_{\cdot\mid b}\big)}_{\text{Primaries}}$$
+
+- *Mechanical:* the identity is exact, so the components add to **Total G28**, which is G28VIX's own entropy in bits. **Party/Bloc** is the entropy of the bloc shares and **Primaries** their probability-weighted average of G28VIX's within-bloc entropies. Also reported: $H(\hat p^G_{\cdot\mid\text{Dem}})$ and $H(\hat p^G_{\cdot\mid\text{Rep}})$ — the general-election market's view of each nomination, not the primary market's — and **Party Share** $=100\,H(\text{Bloc})/H(G)$.
+- *Information-theoretic:* the chain rule of entropy. Identifying the winner takes two questions, which bloc and then who within it, and the split is the entropy carried by each. **Party Share** is the fraction of general-election uncertainty that is inter-party.
+
+**G28-PARTY — two-party toss-up entropy $H_2$.**
+
+- *Mechanical:* $H_2=h\big(P_{\text{Dem}}/(P_{\text{Dem}}+P_{\text{Rep}})\big)\in[0,1]$ bit, the binary entropy function of the two-party split, reported with the two-party shares themselves.
+- *Information-theoretic:* the entropy of the winning party conditional on the winner being a Democrat or a Republican. It discards the residual and the within-party question, leaving exactly one bit when the blocs are even and zero when one is certain. As nominations settle and Primaries goes to zero, $H_2$ becomes most of what is left.
+
+**ELECT-KL — electability divergence.**
+
+- *Mechanical:* for party $b$, renormalize $\hat p^G$ over the candidates shared with that party's primary market to get $q=\hat p^G_{\cdot\mid b}$, renormalize the primary field over the same candidates to get $p$, and compute
+
+  $$\text{ELECT-KL}_b=D^{\text{bits}}_{KL}(q\,\|\,p)=\sum_i q_i\log_2\frac{q_i}{p_i}$$
+
+  This needs at least two shared, positively priced candidates. **Combined KL** is the $P_b$-weighted mean over the two parties.
+- *Information-theoretic:* Bayes' rule gives $q_i\propto p_i\,r_i$ with $r_i=P(\text{Pres}\mid\text{Nom}=i)$, so
+
+  $$\text{ELECT-KL}_b=\mathbb E_q[\log_2 r]-\log_2\mathbb E_p[r]\ge 0$$
+
+  That is the general-election market's expected log-electability minus the log of the party's average electability under primary weights. It is zero if and only if every candidate is equally electable; otherwise it is the information gained about the eventual president by ranking the party's candidates as the general-election market does rather than as the primary does. The candidate table reports $r_i$ directly as $\hat p^G_i/\hat p^{\text{Primary}}_i$. These are separate markets, so part of any divergence is cross-market inconsistency rather than a true electability signal.
+
+**TEMPO-ALL.** The three markets' T30 series over their common days. No new math; a convenience overlay.
+"""
+        )
+        _about_h4("5. Display fields")
+        st.markdown(
+            r"""
+- *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines $H_2$ with its 1-day change.
+
+- *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
 """
         )
 
