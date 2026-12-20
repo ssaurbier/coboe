@@ -1794,7 +1794,8 @@ def render_about_panel() -> None:
 For background on information theory, see [Shannon Entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)), a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
 
 CoBOE variously measures how uncertain the 2028 U.S. presidential race is. We publish three indices:
-— **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts.
+
+- **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts.
 - The **Cross-Market (X28)** tab tracks implied probabilities the three races together.  
 - The **Vance & Rubio Standoff (VRS)** tab prices the two "will they run?" contracts jointly. 
 
@@ -2046,16 +2047,16 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 
 **The four chart views.** Each re-plots the daily table and shares the volume bars (the pair's pooled risk dollars) and the dashed extension to the live reading.
 
-- **VRS-OUTCOMES — the 2×2 as four series.**
+- **VRS-OUTCOMES: the 2×2 as four series.**
   - *Composition:* the four cells in percent, $100\,P_t(A\cap B^c)$, $100\,P_t(A^c\cap B)$, $100\,P_t(A\cap B)$ and $100\,P_t(A^c\cap B^c)$, each from that day's $M_t,N_t$ and the $\hat\rho_t$ in force, banded by the same cells at the edges of $\hat\rho_t$'s interval; they sum to 100 at every date.
   - *Purpose:* the answers as a history rather than a snapshot: where probability has moved between cells, and how fast the intervals contract as joint history accrues.
-- **VRS-BOTH — one cell against its two references.**
+- **VRS-BOTH: one cell against its two references.**
   - *Composition:* $100\,P_t(A\cap B)$ with its band, the odds if the two decisions were unlinked, $100\,M_tN_t$, and the Fréchet envelope $\big[\,100\max(0,\,M_t+N_t-1),\;100\min(M_t,N_t)\,\big]$ — every value the marginals alone permit, from perfect opposition to perfect lockstep — as a shaded region.
   - *Purpose:* $P(A\cap B)$ is the only cell that depends on $\hat\rho$; the other three are it plus a marginal. One panel therefore carries the whole dependence correction — the gap to the unlinked line, upward for $\hat\rho>0$ and downward for $\hat\rho<0$ — set against the width of what the marginals alone leave open.
-- **VRS-FIELD — the link, and the pair against the event.**
+- **VRS-FIELD: the link, and the pair against the event.**
   - *Composition:* $\hat\rho_t$ — the expanding Pearson correlation of the two contracts' daily probit innovations, from the 180th joint day — with its Fisher-$z$ band and the line at 0, plus the field mean $\bar\rho_t$: the equal-weighted average pairwise probit-innovation correlation over every contract in the event that by $t$ has traded on ≥ 60 days and has an expanding median price in $[0.10,\,0.92]$, each pair needing ≥ 60 paired innovations.
   - *Purpose:* the link itself. Its sign says whether the market prices the decisions as helping or hurting each other, and its band how precisely the history pins that down — contracting at roughly $n_t^{-1/2}$, and while it spans 0 the link is indistinguishable from none. $\bar\rho_t$ is the benchmark: what dependence between two run decisions looks like in general, so the pair's distance from it is the evidence on whether Vance–Rubio is priced as a special relationship.
-- **VRS-RUN — the marginals.**
+- **VRS-RUN: the marginals.**
   - *Composition:* $100\,M_t$ and $100\,N_t$, the denoised YES closes (closing-window midpoint or VWAP, forward-filled after first trade), each with a vertical marker spanning the closing bid–ask where one exists, extended to the live tick.
   - *Purpose:* the inputs, undevigged because the contracts are independent binaries. Every other number on the tab is a function of these two lines and $\hat\rho$, and this is the only view over the full joint history — the cells begin where $\hat\rho$ does.
 
