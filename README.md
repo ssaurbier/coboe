@@ -20,18 +20,20 @@ into a denoised, closed probability simplex (closing-window bid-ask
 midpoints/VWAP, Power devigging for overround, explicit unlisted residual
 for underround) and reports:
 **E** (`100·(1 − e⁻ᴴ)`, N-invariant Shannon dispersion — how undecided the race is),
-**V** (`100·(1 − Σ p̂ᵢ²)`, Gini–Simpson L2 martingale variance budget),
+**V** (`100·(1 − Σ p̂ᵢ²)`, Gini–Simpson L2 martingale variance budget — how
+many candidates really have a chance),
 **RV30/RV7** (annualized EWMA Fisher–Rao geodesic simplex velocity in rad/√yr —
 how fast the probability distribution is repricing),
 **T30/T7** (Information Tempo — realized bits/day relative to the steady-state
-martingale pace `H/(T − t)`), plus a **Cross-Market (X28)** tab decomposing
-general-election entropy into Party vs. Primary uncertainty and quantifying
-per-party Electability Divergence `D_KL(G|Party || Primary)`, and a **Vance &
-Rubio Standoff (VRS)** tab publishing the joint odds of two 2028 "will run"
-decisions — both run, only one runs, neither runs — from the two Kalshi
-contracts' marginals and a dependence estimate read off their own co-movement
-(martingale product rule → tetrachoric ρ → Gaussian copula, with Fréchet
-bounds, block-bootstrap intervals and a ten-estimator robustness table).
+martingale pace `H/(T − t)`; 1.0 is exactly on schedule), plus a
+**Cross-Market (X28)** tab decomposing general-election entropy into Party vs.
+Primary uncertainty and quantifying per-party Electability Divergence
+`D_KL(G|Party || Primary)`, and a **Vance & Rubio Standoff (VRS)** tab
+publishing the joint odds of two 2028 "will run" decisions — both run, only one
+runs, neither runs — from the two Kalshi contracts' marginals and a dependence
+estimate read off their own co-movement (martingale product rule → tetrachoric
+ρ → Gaussian copula, with Fréchet bounds, block-bootstrap intervals and a
+ten-estimator robustness table).
 
 The page refreshes **daily, automatically** (GitHub Actions cron ≈ 7am ET →
 commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·

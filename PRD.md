@@ -144,7 +144,7 @@ bootstrap), turned into the 2×2 by a Gaussian copula, bounded by the
 Fréchet–Hoeffding envelope, and stress-tested against nine alternative
 estimators (Newey–West long-run, multi-day horizons, both-traded days, price
 scale, trailing window, field mean across every liquid contract in the
-event). The tab shows four answer cards with 90% intervals, a five-variant
+event). The tab shows four answer cards with 90% intervals, a four-variant
 interactive chart, a readout grid, a 2×2 area chart, a dependence-sensitivity
 chart, a field histogram and the robustness table. Pipeline:
 `pipeline/standoff.py`, refreshed by the same daily cron; outputs and the

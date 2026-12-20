@@ -19,6 +19,7 @@ specs/tech-spec-4-deployment.md).
 from __future__ import annotations
 
 import json
+import math
 import pathlib
 import sys
 
@@ -137,12 +138,12 @@ def variants(m) -> dict[str, tuple[str, bool]]:
     """Variant menu: display label → (column, has intraday hourly data?)."""
     ix = m.index_name
     return {
-        f"{ix}-E · Shannon dispersion": (f"{ix}_E", True),
-        f"{ix}-V · Gini–Simpson variance budget": (f"{ix}_V", True),
-        f"{ix}-RV30 · 30d Fisher-Rao velocity": (f"{ix}_RV30", False),
-        f"{ix}-RV7 · 7d Fisher-Rao velocity": (f"{ix}_RV7", False),
-        f"{ix}-T30 · 30d information tempo (× pace)": (f"{ix}_T30", False),
-        f"{ix}-T7 · 7d fast information tempo (× pace)": (f"{ix}_T7", False),
+        f"{ix}-E · Shannon dispersion (Field Openness)": (f"{ix}_E", True),
+        f"{ix}-V · Gini–Simpson variance (Frontrunner(s)-ness)": (f"{ix}_V", True),
+        f"{ix}-RV30 · 30d Fisher-Rao velocity (repricing speed)": (f"{ix}_RV30", False),
+        f"{ix}-RV7 · 7d Fisher-Rao velocity (repricing speed)": (f"{ix}_RV7", False),
+        f"{ix}-T30 · 30d information tempo (weighted repricing speed)": (f"{ix}_T30", False),
+        f"{ix}-T7 · 7d fast information tempo (weighted repricing speed)": (f"{ix}_T7", False),
     }
 
 
@@ -320,9 +321,14 @@ div[data-testid="stRadioGroup"] > div { padding: 0 !important; margin: 0 !import
 
 /* ── chart legend row ────────────────────────────────────────────────── */
 .chart-legend {
-    display: flex; align-items: center; gap: 18px;
+    display: flex; flex-wrap: wrap; align-items: center; align-content: center;
+    gap: 2px 18px;
     font: 400 11px 'Open Sans', sans-serif; color: #666; padding-top: 4px;
+    /* a long legend wraps inside its own column rather than running under
+       the controls beside it; two lines are reserved where that happens */
+    min-height: 20px;
 }
+.chart-legend.cm { min-height: 34px; }
 .lg { display: inline-flex; align-items: center; gap: 6px; }
 .lg-line { width: 18px; height: 2px; background: GREEN_X; display: inline-block; }
 .lg-bar { width: 10px; height: 8px; background: VOLBAR_X; opacity: .75;
@@ -447,15 +453,15 @@ div[data-testid="stSelectbox"] input[type="text"] {
 /* six tabs must share one row: Streamlit's default 14px labels overflow the
    1104px content width by a few px and push "About" behind the scroll arrow */
 div[data-testid="stTabs"] [role="tab"] p { font-size: 13px; }
-/* standoff tab: the variant selectbox fills its column, and the scale and
-   download controls hug the right edge of their rows */
-.st-key-variant_standoff div[data-testid="stSelectbox"] { max-width: 100%; }
-div[data-testid="stHorizontalBlock"]:has(.st-key-dl_standoff) > div[data-testid="stColumn"]:last-child,
-div[data-testid="stHorizontalBlock"]:has(.st-key-scale_standoff) > div[data-testid="stColumn"]:last-child {
+/* every tab: the variant selectbox fills its column, and the scale and download
+   controls hug the right edge of their rows */
+[class*="st-key-variant_"] div[data-testid="stSelectbox"] { max-width: 100%; }
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-dl_"]) > div[data-testid="stColumn"]:last-child,
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-scale_"]) > div[data-testid="stColumn"]:last-child {
     display: flex; justify-content: flex-end;
 }
-div[data-testid="stHorizontalBlock"]:has(.st-key-dl_standoff) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"],
-div[data-testid="stHorizontalBlock"]:has(.st-key-scale_standoff) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-dl_"]) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"],
+div[data-testid="stHorizontalBlock"]:has([class*="st-key-scale_"]) > div[data-testid="stColumn"]:last-child [data-testid="stVerticalBlock"] {
     align-items: flex-end;
 }
 .chart-legend .lg { white-space: nowrap; }
@@ -551,6 +557,89 @@ def window(frames, ix_name: str, zoom: str, col: str, hourly_ok: bool):
     return idx, vol, start, last_date + pd.Timedelta(days=1), "D"
 
 
+# ── log-scale axes (shared by every chart) ──────────────────────────────────
+def _log_ticks(l_lo: float, l_hi: float) -> list[float]:
+    """Tick values (real units) for a log axis spanning l_lo..l_hi (log10 units)."""
+    span = l_hi - l_lo
+    if span < 0.3:                                  # too narrow for a lattice: nice linear steps
+        lo, hi, raw = 10 ** l_lo, 10 ** l_hi, (10 ** l_hi - 10 ** l_lo) / 5.0
+        mag = 10.0 ** math.floor(math.log10(raw))
+        step = next(m for m in (1, 2, 2.5, 5, 10) if raw <= m * mag) * mag
+        k0, k1 = math.ceil(lo / step - 1e-9), math.floor(hi / step + 1e-9)
+        return [k * step for k in range(k0, k1 + 1)]
+    mant = ((1,) if span >= 2.6 else (1, 2, 5) if span >= 1.3 else (1, 1.5, 2, 3, 5, 7) if span >= 0.6
+            else (1, 1.25, 1.5, 2, 2.5, 3, 4, 5, 6, 8))
+    return [v for d in range(math.floor(l_lo) - 1, math.ceil(l_hi) + 1)
+            for v in (m * 10.0 ** d for m in mant) if 10 ** l_lo <= v <= 10 ** l_hi]
+
+
+def _log_axis(series_vals: list, vol_s: pd.Series | None = None) -> tuple[dict, dict, float, float]:
+    """(yaxis extras, yaxis2 extras, log10 lo, log10 hi) for a log chart.
+
+    The data range drops the bottom 0.5% of the plotted values, so a few startup
+    days cannot flatten the whole chart, and spans at most 3.5 decades. Ticks
+    are plain numbers on a 1-2-5 lattice: Plotly's own log labels are multi-part
+    strings that overflow the inside-label margin. Volume bars stay near the
+    bottom of the plot, where the linear scale puts them (its range is 4.5× the
+    98th-percentile day, so that day reaches 22% of the height).
+    """
+    parts = [s for s in series_vals if len(s)]
+    if not parts:
+        return {}, {}, -1.0, 1.0
+    pos = pd.concat(parts).dropna()
+    pos = pos[pos > 0]
+    if pos.empty:
+        return {}, {}, -1.0, 1.0
+    hi = float(pos.max())
+    lo = max(float(pos.quantile(0.005)), hi / 10 ** 3.5)
+    l_lo, l_hi = np.log10(lo), np.log10(hi)
+    span = max(l_hi - l_lo, 0.05)                   # a nearly flat series still gets a visible band
+    l_lo, l_hi = l_lo - 0.05 * span, l_hi + 0.12 * span   # headroom for the value tag
+    ticks = _log_ticks(l_lo, l_hi)
+    y1 = {"range": [l_lo, l_hi], "tickvals": ticks, "ticktext": [f"{v:g}" for v in ticks]}
+    y2 = {}
+    if vol_s is not None:
+        pv = vol_s[vol_s > 0]
+        if len(pv):
+            vb = np.log10(max(float(pv.quantile(0.10)) * 0.5, 1e-2))
+            vt = np.log10(max(float(pv.quantile(0.98)), 1.0))
+            y2 = {"range": [vb, vb + max(vt - vb, 0.5) / 0.22]}
+    return y1, y2, l_lo, l_hi
+
+
+def _end_tag(fig: go.Figure, x, val: float, text: str, color: str, log_bounds=None,
+             yshift: int = 14) -> None:
+    """Value tag sitting just above a line's last point."""
+    kw = dict(text=text, showarrow=False, bgcolor=color, font=dict(color="#fff", size=11),
+              borderpad=3, xanchor="right", yanchor="bottom", yshift=yshift)
+    if log_bounds is None:
+        fig.add_annotation(x=x, y=val, **kw)
+    elif val > 0:                           # a log axis cannot show 0
+        # Plotly reads annotation coordinates on a log axis as logarithms: a raw
+        # value would send the tag off the chart
+        l_lo, l_hi = log_bounds
+        fig.add_annotation(x=x, yref="paper", y=(math.log10(val) - l_lo) / (l_hi - l_lo), **kw)
+
+
+def _ref_line(fig: go.Figure, y: float, text: str, log_bounds=None) -> None:
+    """Dotted reference line with its label at the top left."""
+    if log_bounds is None:
+        fig.add_hline(y=y, line_dash="dot", line_color="#8d93a3", line_width=1.2,
+                      annotation_text=text, annotation_position="top left",
+                      annotation_font=dict(size=10, color="#666"))
+        return
+    # the line itself takes real values on a log axis; its label does not (see
+    # _end_tag), so it is placed by hand in paper units
+    fig.add_hline(y=y, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    l_lo, l_hi = log_bounds
+    frac = (math.log10(y) - l_lo) / (l_hi - l_lo)
+    if -0.02 <= frac <= 1.02:
+        below = frac > 0.88                   # too close to the top: label underneath
+        fig.add_annotation(xref="paper", x=0.004, yref="paper", y=frac, text=text, showarrow=False,
+                           xanchor="left", yanchor="top" if below else "bottom",
+                           yshift=-3 if below else 3, font=dict(size=10, color="#666"))
+
+
 def render_market_panel(key: str) -> None:
     m = MARKETS[key]
     data = load_market(key)
@@ -595,17 +684,21 @@ def render_market_panel(key: str) -> None:
         unsafe_allow_html=True,
     )
 
-    # zoom selection (state per market — tabs render together)
-    zw1, zw2 = st.columns([0.55, 8], gap="small", vertical_alignment="center")
+    # controls: zoom … scale on one row, then variant · legend · download (as on
+    # the Standoff tab — a legend sharing a row with the scale pills runs under them)
+    zw1, zw2, zw3 = st.columns([0.55, 6.5, 1.4], gap="small", vertical_alignment="center")
     with zw1:
         st.markdown('<span class="zoom-word">Zoom</span>', unsafe_allow_html=True)
     with zw2:
         zoom_choice = st.radio("Zoom", ZOOMS, index=7, horizontal=True,
                                key=f"zoom_{key}", label_visibility="collapsed")
+    with zw3:
+        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0,
+                                horizontal=True, key=f"scale_{key}",
+                                label_visibility="collapsed")
 
-    # chart header row: variant | volume legend | scale | spacer | download
-    lw1, lw2, lw3, lw4, lw5 = st.columns([2.3, 0.8, 1.15, 1.9, 1.0],
-                                        gap="small", vertical_alignment="center")
+    # chart header row: variant | volume legend | spacer | download
+    lw1, lw2, lw3, lw4 = st.columns([3.5, 2.7, 0.5, 1.0], gap="small", vertical_alignment="center")
     with lw1:
         variant_label = st.selectbox(f"{ix} index", list(VARIANTS), index=0,
                                     key=f"variant_{key}",
@@ -616,20 +709,12 @@ def render_market_panel(key: str) -> None:
                                            variant_col, hourly_ok)
     with lw2:
         st.markdown(
-            """
-<div class="chart-legend">
-  <span class="lg"><span class="lg-bar"></span>Volume ($)</span>
-</div>
-""",
+            '<div class="chart-legend"><span class="lg"><span class="lg-bar"></span>Volume ($)</span></div>',
             unsafe_allow_html=True,
         )
     with lw3:
-        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0,
-                                horizontal=True, key=f"scale_{key}",
-                                label_visibility="collapsed")
-    with lw4:
         pass  # flexible spacer — keeps controls left, download right
-    with lw5:
+    with lw4:
         st.download_button(
             "Download ↓", key=f"dl_{key}",
             data=idx_s.rename(variant_name).to_csv(),
@@ -647,6 +732,14 @@ def render_market_panel(key: str) -> None:
     bar_ms = (3600 * 1000 if freq == "h" else 86400 * 1000) * 0.62
     vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
     log_scale = scale_choice == "Log"
+
+    # log mode: an explicit range and ticks (plotly's log autorange misbehaves
+    # with overlaid axes, and one startup value would flatten the chart)
+    log_bounds = None
+    y1_extra, y2_extra = {}, {}
+    if log_scale:
+        y1_extra, y2_extra, l_lo, l_hi = _log_axis([idx_s], vol_s)
+        log_bounds = (l_lo, l_hi)
 
     is_tempo = variant_col.endswith(("_T30", "_T7"))
     val_sfx = "×" if is_tempo else ""
@@ -667,17 +760,8 @@ def render_market_panel(key: str) -> None:
         hovertemplate=f"{variant_name} %{{y:.2f}}{val_sfx}<extra></extra>",
     )
     if is_tempo:
-        fig.add_hline(
-            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
-            annotation_text="1.0× steady-state pace",
-            annotation_position="top left",
-            annotation_font=dict(size=10, color="#666"),
-        )
-    fig.add_annotation(
-        x=end_ts, y=end_val, text=f"{end_val:.2f}{val_sfx}", showarrow=False,
-        bgcolor=GREEN, font=dict(color="#fff", size=11), borderpad=3,
-        xanchor="right", yanchor="bottom", yshift=14,
-    )
+        _ref_line(fig, 1.0, "1.0× steady-state pace", log_bounds)
+    _end_tag(fig, end_ts, end_val, f"{end_val:.2f}{val_sfx}", GREEN, log_bounds)
     fig.add_annotation(
         x=0.985, xref="paper", y=0.93, yref="paper", text="CoBOE",
         showarrow=False,
@@ -705,19 +789,6 @@ def render_market_panel(key: str) -> None:
             thickness=0.085,
         ),
     )
-
-    # log mode logs BOTH axes; explicit ranges (plotly log autorange
-    # misbehaves with overlaid axes); guard against all-zero series
-    y1_extra, y2_extra = {}, {}
-    if log_scale:
-        pos_idx = idx_s[idx_s > 0]
-        lo = max(float(pos_idx.min()), 1e-2) if len(pos_idx) else 1e-2
-        hi = max(float(idx_s.max()), lo * 1.1)
-        y1_extra = {"range": [np.log10(lo * 0.97), np.log10(hi * 1.03)]}
-        pos = vol_s[vol_s > 0]
-        if len(pos):
-            y2_extra = {"range": [np.log10(float(pos.min()) * 0.7),
-                                  np.log10(float(pos.max()) * 1.15)]}
 
     fig.update_layout(
         yaxis=dict(
@@ -849,8 +920,8 @@ def _elect_table_html(rows: list[dict], party: str, heading: str) -> str:
         f"<div>"
         f"<div class='readout-title' style='font-size:14px;margin-top:0'>{heading}</div>"
         f"<table class='elect-tbl'>"
-        f"<thead><tr><th>Candidate</th><th class='num'>Primary p̂</th>"
-        f"<th class='num'>General p̂</th><th class='num'>P(Pres | Nom)</th></tr></thead>"
+        f"<thead><tr><th>Candidate</th><th class='num'>Primary odds</th>"
+        f"<th class='num'>General-election odds</th><th class='num'>Wins if nominated</th></tr></thead>"
         f"<tbody>{''.join(body)}</tbody>"
         f"</table></div>"
     )
@@ -870,8 +941,8 @@ def render_crossmarket_panel() -> None:
         f"""
 <div class="h2-name">CoBOE Cross-Market Indices<span class="tkr">X28</span></div>
 <div class="quote-strip">
-  <div class="qcard qcard-last" title="Pure two-party general-election entropy H₂(Dem, Rep) in bits (0 = one-party lock, 1.00 = exact 50/50 toss-up)">
-    <div class="ql">Two-Party H₂:</div>
+  <div class="qcard qcard-last" title="How close the general election is to a dead-even two-party toss-up: 0 when one party is a lock, 1 at exactly 50/50. It is not the total uncertainty about the presidency — that also includes which nominee wins.">
+    <div class="ql">Toss-up-ness (H₂):</div>
     <div class="qv">{S['H_2party']:.3f} b</div>
   </div>
   <div class="qcard {chg_cls}" title="1-day change vs. prior completed NY day ({S['prev_date']})">
@@ -880,10 +951,10 @@ def render_crossmarket_panel() -> None:
   </div>
   <div class="qstats">
     <div class="qrow">
-      <div>Party Share of G28: <b>{S['party_share_pct']:.1f}%</b></div>
-      <div>Dem 2-Party: <b>{S['dem_share_2p']:.1f}%</b></div>
-      <div>GOP Elect. KL: <b>{S['elect_kl_rep']:.4f} b</b></div>
-      <div>Dem Elect. KL: <b>{S['elect_kl_dem']:.4f} b</b></div>
+      <div>Party Share of Total: <b>{S['party_share_pct']:.1f}%</b></div>
+      <div>Dem Two-Party Share: <b>{S['dem_share_2p']:.1f}%</b></div>
+      <div>GOP Electability Divergence: <b>{S['elect_kl_rep']:.4f} b</b></div>
+      <div>Dem Electability Divergence: <b>{S['elect_kl_dem']:.4f} b</b></div>
     </div>
     <div class="qlast">Completed Daily Series Through: <b>{S['last_date']}</b> &middot; {S['n_days']} common days &middot; {S['n_dem_overlap']} Dem / {S['n_rep_overlap']} Rep overlap</div>
   </div>
@@ -892,22 +963,26 @@ def render_crossmarket_panel() -> None:
         unsafe_allow_html=True,
     )
 
-    zw1, zw2 = st.columns([0.55, 8], gap="small", vertical_alignment="center")
+    # controls: zoom … scale on one row, then variant · legend · download (as on
+    # the Standoff tab — a legend sharing a row with the scale pills runs under them)
+    zw1, zw2, zw3 = st.columns([0.55, 6.5, 1.4], gap="small", vertical_alignment="center")
     with zw1:
         st.markdown('<span class="zoom-word">Zoom</span>', unsafe_allow_html=True)
     with zw2:
         zoom_choice = st.radio("Zoom", CM_ZOOMS, index=5, horizontal=True,
                                key="zoom_crossmarket", label_visibility="collapsed")
+    with zw3:
+        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0, horizontal=True,
+                                key="scale_crossmarket", label_visibility="collapsed")
 
     cm_variants = {
         "G28-SPLIT · Party vs. Primary entropy decomposition (bits)": "split",
-        "G28-PARTY · Two-party toss-up entropy H₂ (0–1 bit)": "party",
-        "ELECT-KL · Electability divergence (GOP vs. Dem, bits)": "elect",
-        "TEMPO-ALL · Information Tempo across all 3 races (× pace)": "tempo",
+        "G28-PARTY · Two-party toss-up-ness entropy (0–1)": "party",
+        "ELECT-KL · Primary/General Electability divergence (GOP vs. Dem, bits)": "elect",
+        "TEMPO-ALL · Weighted Repricing Rate": "tempo",
     }
 
-    lw1, lw2, lw3, lw4, lw5 = st.columns([2.7, 1.3, 1.15, 1.0, 1.0],
-                                        gap="small", vertical_alignment="center")
+    lw1, lw2, lw3, lw4 = st.columns([4.3, 3.1, 0.3, 1.0], gap="small", vertical_alignment="center")
     with lw1:
         vlabel = st.selectbox("Cross-market index", list(cm_variants), index=0,
                               key="variant_crossmarket", label_visibility="collapsed")
@@ -926,41 +1001,37 @@ def render_crossmarket_panel() -> None:
 
     if vmode == "split":
         legend_html = (
-            f'<span class="lg"><span class="lg-line" style="background:{NAVY}"></span>Total G28</span>'
-            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Primaries</span>'
-            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Party/Bloc</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{NAVY}"></span>Total Uncertainty</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>General Election Uncertainty</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Primary Uncertainty</span>'
         )
         export_cols = ["H_total", "H_within", "H_bloc", "H_2party", "party_share_pct"]
     elif vmode == "party":
         legend_html = (
-            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Two-Party H₂</span>'
-            f'<span class="lg"><span class="lg-bar"></span>Pooled Vol ($)</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Two-Party Toss-up-ness</span>'
+            f'<span class="lg"><span class="lg-bar"></span>Volume ($)</span>'
         )
         export_cols = ["H_2party", "dem_share_2p", "p_dem", "p_rep", "p_other"]
     elif vmode == "elect":
         legend_html = (
-            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>GOP KL</span>'
-            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Dem KL</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>GOP</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Dem</span>'
             f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>Combined</span>'
         )
         export_cols = ["elect_kl_rep", "elect_kl_dem", "elect_kl_comb"]
     else:
         legend_html = (
-            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>D28</span>'
-            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>R28</span>'
-            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>G28</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{BLUE}"></span>Democratic (D28)</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{CRIMSON}"></span>Republican (R28)</span>'
+            f'<span class="lg"><span class="lg-line" style="background:{GREEN}"></span>General election (G28)</span>'
         )
         export_cols = [c for c in ("D28VIX_T30", "R28VIX_T30", "G28VIX_T30") if c in sub.columns]
 
     with lw2:
-        st.markdown(f'<div class="chart-legend">{legend_html}</div>', unsafe_allow_html=True)
+        st.markdown(f'<div class="chart-legend cm">{legend_html}</div>', unsafe_allow_html=True)
     with lw3:
-        scale_choice = st.radio("Scale", ["Linear", "Log"], index=0,
-                                horizontal=True, key="scale_crossmarket",
-                                label_visibility="collapsed")
+        pass  # flexible spacer — keeps controls left, download right
     with lw4:
-        pass
-    with lw5:
         st.download_button(
             "Download ↓", key="dl_crossmarket",
             data=sub[export_cols].to_csv(),
@@ -976,92 +1047,67 @@ def render_crossmarket_panel() -> None:
     vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
     bar_ms = 86400 * 1000 * 0.62
 
+    # what each line variant plots: column → (hover name, colour, line width)
+    spec = {
+        "split": (("H_total", "Total Uncertainty", NAVY, 2.2),
+                  ("H_within", "Primary Uncertainty (which nominee)", GREEN, 2.0),
+                  ("H_bloc", "General Election Uncertainty (which party)", BLUE, 2.0)),
+        "elect": (("elect_kl_rep", "GOP", CRIMSON, 2.2),
+                  ("elect_kl_dem", "Dem", BLUE, 2.0),
+                  ("elect_kl_comb", "Combined (party-weighted)", GREEN, 1.8)),
+        "tempo": (("D28VIX_T30", "Democratic primary", BLUE, 2.0),
+                  ("R28VIX_T30", "Republican primary", CRIMSON, 2.0),
+                  ("G28VIX_T30", "General election", GREEN, 2.0)),
+    }[vmode] if vmode != "party" else ()
+    series = {col: sub[col].dropna() for col, *_ in spec if col in sub.columns}
+
+    # log mode: an explicit range and ticks (plotly's log autorange misbehaves
+    # with overlaid axes, and one startup value would flatten the chart)
+    log_bounds = None
+    y1_extra, y2_extra = {}, {}
+    if log_scale:
+        plotted = list(series.values()) if vmode != "party" else [sub["H_2party"].dropna()]
+        y1_extra, y2_extra, l_lo, l_hi = _log_axis(plotted, vol_s)
+        log_bounds = (l_lo, l_hi)
+
     fig = go.Figure()
     fig.add_bar(
-        x=vol_s.index, y=vol_s.values, name="Pooled Volume ($)",
+        x=vol_s.index, y=vol_s.values, name="Volume ($)",
         marker_color=VOL_BAR, marker_opacity=0.4,
         width=bar_ms, yaxis="y2",
-        hovertemplate="Pooled $%{y:,.0f}<extra></extra>",
+        hovertemplate="$%{y:,.0f} traded<extra></extra>",
     )
 
-    series_vals = []
-    if vmode == "split":
-        for col, name, color, w in (
-            ("H_total", "Total G28 H", NAVY, 2.2),
-            ("H_within", "Within-Party Primary H(C|Bloc)", GREEN, 2.0),
-            ("H_bloc", "Party / Bloc H(Bloc)", BLUE, 2.0),
-        ):
-            s = sub[col].dropna()
-            series_vals.append(s)
-            fig.add_scatter(
-                x=s.index, y=s.values, name=name, mode="lines",
-                line=dict(color=color, width=w), connectgaps=True,
-                hovertemplate=f"{name}: %{{y:.3f}} bits<extra></extra>",
-            )
-        end_val = float(sub["H_total"].iloc[-1])
-        fig.add_annotation(
-            x=sub.index[-1], y=end_val, text=f"{end_val:.2f} b", showarrow=False,
-            bgcolor=NAVY, font=dict(color="#fff", size=11), borderpad=3,
-            xanchor="right", yanchor="bottom", yshift=10,
-        )
-    elif vmode == "party":
+    if vmode == "party":
         s = sub["H_2party"].dropna()
-        series_vals.append(s)
         dem_pct = sub.loc[s.index, "dem_share_2p"]
         fig.add_scatter(
-            x=s.index, y=s.values, name="Two-Party H₂", mode="lines",
+            x=s.index, y=s.values, name="Two-Party Toss-up-ness", mode="lines",
             line=dict(color=GREEN, width=2.2), connectgaps=True,
             fill="tozeroy" if not log_scale else None,
             fillcolor="rgba(0,135,29,0.05)",
             customdata=np.stack([dem_pct, 100.0 - dem_pct], axis=-1),
-            hovertemplate="H₂ %{y:.3f} bits (Dem %{customdata[0]:.1f}% / Rep %{customdata[1]:.1f}%)<extra></extra>",
+            hovertemplate=("Toss-up-ness %{y:.3f} · Dem %{customdata[0]:.1f}% / "
+                           "Rep %{customdata[1]:.1f}%<extra></extra>"),
         )
-        fig.add_hline(
-            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
-            annotation_text="1.00 bit (50/50 toss-up max)",
-            annotation_position="top left",
-            annotation_font=dict(size=10, color="#666"),
-        )
-        end_val = float(s.iloc[-1])
-        fig.add_annotation(
-            x=s.index[-1], y=end_val, text=f"{end_val:.3f} b", showarrow=False,
-            bgcolor=GREEN, font=dict(color="#fff", size=11), borderpad=3,
-            xanchor="right", yanchor="bottom", yshift=10,
-        )
-    elif vmode == "elect":
-        for col, name, color, w in (
-            ("elect_kl_rep", "Republican Electability KL", CRIMSON, 2.2),
-            ("elect_kl_dem", "Democratic Electability KL", BLUE, 2.0),
-            ("elect_kl_comb", "Combined Party-Weighted KL", GREEN, 1.8),
-        ):
-            s = sub[col].dropna()
-            series_vals.append(s)
+        _ref_line(fig, 1.0, "1.00 · dead-even 50/50", log_bounds)
+        _end_tag(fig, s.index[-1], float(s.iloc[-1]), f"{float(s.iloc[-1]):.3f} b", GREEN,
+                 log_bounds, yshift=10)
+    else:
+        unit, fmt = {"split": (" bits", ".3f"), "elect": (" bits", ".4f"),
+                     "tempo": ("×", ".2f")}[vmode]
+        for col, name, color, w in spec:
+            s = series[col]
             fig.add_scatter(
                 x=s.index, y=s.values, name=name, mode="lines",
                 line=dict(color=color, width=w), connectgaps=True,
-                hovertemplate=f"{name}: %{{y:.4f}} bits<extra></extra>",
+                hovertemplate=f"{name}: %{{y:{fmt}}}{unit}<extra></extra>",
             )
-    else:
-        for col, name, color in (
-            ("D28VIX_T30", "D28VIX-T30", BLUE),
-            ("R28VIX_T30", "R28VIX-T30", CRIMSON),
-            ("G28VIX_T30", "G28VIX-T30", GREEN),
-        ):
-            if col not in sub.columns:
-                continue
-            s = sub[col].dropna()
-            series_vals.append(s)
-            fig.add_scatter(
-                x=s.index, y=s.values, name=name, mode="lines",
-                line=dict(color=color, width=2.0), connectgaps=True,
-                hovertemplate=f"{name}: %{{y:.2f}}× pace<extra></extra>",
-            )
-        fig.add_hline(
-            y=1.0, line_dash="dot", line_color="#8d93a3", line_width=1.2,
-            annotation_text="1.0× steady-state martingale pace",
-            annotation_position="top left",
-            annotation_font=dict(size=10, color="#666"),
-        )
+        if vmode == "split":
+            end_val = float(sub["H_total"].iloc[-1])
+            _end_tag(fig, sub.index[-1], end_val, f"{end_val:.2f} b", NAVY, log_bounds, yshift=10)
+        if vmode == "tempo":
+            _ref_line(fig, 1.0, "1.0× · exactly on schedule", log_bounds)
 
     fig.add_annotation(
         x=0.985, xref="paper", y=0.93, yref="paper", text="CoBOE",
@@ -1083,18 +1129,6 @@ def render_crossmarket_panel() -> None:
             thickness=0.085,
         ),
     )
-
-    y1_extra, y2_extra = {}, {}
-    if log_scale:
-        all_vals = pd.concat(series_vals) if series_vals else pd.Series(dtype=float)
-        pos_vals = all_vals[all_vals > 0]
-        lo = max(float(pos_vals.min()), 1e-4) if len(pos_vals) else 1e-4
-        hi = max(float(all_vals.max()) if len(all_vals) else lo * 1.1, lo * 1.1)
-        y1_extra = {"range": [np.log10(lo * 0.9), np.log10(hi * 1.08)]}
-        pos_v = vol_s[vol_s > 0]
-        if len(pos_v):
-            y2_extra = {"range": [np.log10(float(pos_v.min()) * 0.7),
-                                  np.log10(float(pos_v.max()) * 1.15)]}
 
     fig.update_layout(
         yaxis=dict(
@@ -1124,22 +1158,22 @@ def render_crossmarket_panel() -> None:
         f"""
 <div class="readout-title">Cross-Market Index Readout</div>
 <div class="readout-grid">
-  <div><span class="rl">G28 Total Entropy</span><b>{S['H_total']:.2f} b</b></div>
-  <div><span class="rl">Party / Bloc Entropy</span><b>{S['H_bloc']:.2f} b</b></div>
-  <div><span class="rl">Within-Party Primary</span><b>{S['H_within']:.2f} b</b></div>
-  <div><span class="rl">Two-Party H₂ (0–1 b)</span><b>{S['H_2party']:.3f}</b></div>
-  <div><span class="rl">GOP Electability KL</span><b>{S['elect_kl_rep']:.4f}</b></div>
-  <div><span class="rl">Dem Electability KL</span><b>{S['elect_kl_dem']:.4f}</b></div>
-  <div><span class="rl">Party Share of G28</span><b>{S['party_share_pct']:.1f}%</b></div>
-  <div><span class="rl">Dem / Rep 2-Party</span><b>{S['dem_share_2p']:.0f}/{S['rep_share_2p']:.0f}</b></div>
-  <div><span class="rl">Combined Elect. KL</span><b>{S['elect_kl_comb']:.4f}</b></div>
-  <div><span class="rl">D28 Tempo (30d)</span><b>{d_t30}</b></div>
-  <div><span class="rl">R28 Tempo (30d)</span><b>{r_t30}</b></div>
-  <div><span class="rl">G28 Tempo (30d)</span><b>{g_t30}</b></div>
+  <div><span class="rl">Total Uncertainty (G28)</span><b>{S['H_total']:.2f} b</b></div>
+  <div><span class="rl">General Election Uncertainty</span><b>{S['H_bloc']:.2f} b</b></div>
+  <div><span class="rl">Primary Uncertainty</span><b>{S['H_within']:.2f} b</b></div>
+  <div><span class="rl">Two-Party Toss-up-ness (0–1)</span><b>{S['H_2party']:.3f}</b></div>
+  <div><span class="rl">GOP Electability Divergence</span><b>{S['elect_kl_rep']:.4f}</b></div>
+  <div><span class="rl">Dem Electability Divergence</span><b>{S['elect_kl_dem']:.4f}</b></div>
+  <div><span class="rl">Party Share of Total</span><b>{S['party_share_pct']:.1f}%</b></div>
+  <div><span class="rl">Dem / Rep Two-Party Share</span><b>{S['dem_share_2p']:.0f}/{S['rep_share_2p']:.0f}</b></div>
+  <div><span class="rl">Combined Electability Divergence</span><b>{S['elect_kl_comb']:.4f}</b></div>
+  <div><span class="rl">D28 Repricing Rate (30d)</span><b>{d_t30}</b></div>
+  <div><span class="rl">R28 Repricing Rate (30d)</span><b>{r_t30}</b></div>
+  <div><span class="rl">G28 Repricing Rate (30d)</span><b>{g_t30}</b></div>
 </div>
 <div class="readout-note">
-  <div>chain-rule identity: H(Winner) {S['H_total']:.3f} b = H(Bloc) {S['H_bloc']:.3f} b + H(Cand | Bloc) {S['H_within']:.3f} b &middot; unlisted G28 residual {S['p_other_pct']:.1f}%</div>
-  <div>within-party G28 entropy: Dem {S['H_c_dem']:.2f} b &middot; Rep {S['H_c_rep']:.2f} b &middot; completed daily series through {S['last_date']}</div>
+  <div>Total Uncertainty {S['H_total']:.3f} b = General Election Uncertainty {S['H_bloc']:.3f} b + Primary Uncertainty {S['H_within']:.3f} b, exactly &middot; unlisted G28 residual {S['p_other_pct']:.1f}%</div>
+  <div>Primary Uncertainty by party: Dem {S['H_c_dem']:.2f} b &middot; Rep {S['H_c_rep']:.2f} b &middot; completed daily series through {S['last_date']}</div>
 </div>
 """,
         unsafe_allow_html=True,
@@ -1168,9 +1202,8 @@ H(Candidate&thinsp;|&thinsp;Bloc). Electability Divergence computes
 D<sub>KL</sub>(p&#770;<sub>G|Party</sub>&thinsp;||&thinsp;p&#770;<sub>Primary</sub>)
 in bits — zero if every contender in a party carries identical general-election
 win odds, and rising whenever markets price a meaningful electability gap
-between primary frontrunners and challengers (illustrated by implied
-conditional win probabilities P(Pres&thinsp;|&thinsp;Nom) = p&#770;<sub>G</sub>/p&#770;<sub>Primary</sub>
-above). Nothing here is investment advice.
+between primary frontrunners and challengers (the <i>Wins if nominated</i> column
+above: implied P(Pres&thinsp;|&thinsp;Nom) = p&#770;<sub>G</sub>/p&#770;<sub>Primary</sub>). Nothing here is investment advice.
 </div>
 """,
         unsafe_allow_html=True,
@@ -1395,9 +1428,8 @@ def render_standoff_panel() -> None:
 
     vrs_variants = {
         "VRS-OUTCOMES · the four standoff probabilities": "outcomes",
-        "VRS-BOTH · P(both run) vs. independence & bounds": "both",
-        "VRS-DEP · realized dependence ρ (tetrachoric)": "dep",
-        "VRS-FIELD · pair ρ vs. the 2028 GOP run field": "field",
+        "VRS-BOTH · Odds both run, with and without the link": "both",
+        "VRS-FIELD · Pair dependence ρ, vs. GOP Field mean": "field",
         "VRS-RUN · P(Vance runs) & P(Rubio runs)": "run",
     }
     lw1, lw2, lw3, lw4 = st.columns([2.9, 3.3, 0.5, 1.0], gap="small", vertical_alignment="center")
@@ -1412,7 +1444,7 @@ def render_standoff_panel() -> None:
         start = pd.Timestamp(year=last_date.year, month=1, day=1)
     elif zoom_choice == "All":
         # "All" starts where the plotted series begins (ρ̂ needs 180 joint days)
-        lead = {"outcomes": "both", "both": "both", "dep": "rho", "field": "rho", "run": "p_a"}[vmode]
+        lead = {"outcomes": "both", "both": "both", "field": "rho", "run": "p_a"}[vmode]
         start = df[lead].first_valid_index()
     else:
         start = last_date - pd.Timedelta(days=spans[zoom_choice])
@@ -1430,14 +1462,12 @@ def render_standoff_panel() -> None:
         legend = "".join(lg(VRS_COLORS[k], VRS_SHORT[k]) for k in VRS_ORDER)
         export_cols = VRS_ORDER + [f"{k}_lo" for k in VRS_ORDER] + [f"{k}_hi" for k in VRS_ORDER] + ["rho"]
     elif vmode == "both":
-        legend = (lg(NAVY, "Estimate") + lg("#B4BAC6", "Independence")
-                  + '<span class="lg"><span class="lg-bar" style="background:#C9CDD6;opacity:1"></span>Fréchet bounds</span>')
+        legend = (lg(NAVY, "Both run (estimate)") + lg("#B4BAC6", "If unlinked")
+                  + '<span class="lg"><span class="lg-bar" style="background:#C9CDD6;opacity:1"></span>Range from prices alone</span>')
         export_cols = ["both", "both_lo", "both_hi", "both_indep", "both_frechet_lo", "both_frechet_hi"]
-    elif vmode == "dep":
-        legend = lg(NAVY, "ρ̂ (expanding)") + lg("#8d93a3", "independence", dash=True)
-        export_cols = ["rho", "rho_lo", "rho_hi", "rho_n"]
     elif vmode == "field":
-        legend = lg(NAVY, "Vance–Rubio") + lg(GREEN, "Field mean", dash=True)
+        legend = (lg(NAVY, "Vance–Rubio link") + lg("#8d93a3", "No link (0)", dash=True)
+                  + lg(GREEN, "GOP field mean", dash=True))
         export_cols = ["rho", "field_rho"]
     else:
         legend = lg(GREEN, f"{a_s} runs") + lg(BLUE, f"{b_s} runs")
@@ -1462,7 +1492,7 @@ def render_standoff_panel() -> None:
     vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
     fig = go.Figure()
     fig.add_bar(
-        x=vol_s.index, y=vol_s.values, name="Pooled Volume ($)",
+        x=vol_s.index, y=vol_s.values, name="Volume ($)",
         marker_color=VOL_BAR, marker_opacity=0.4, width=86400 * 1000 * 0.62, yaxis="y2",
         hovertemplate="Pooled $%{y:,.0f} risk dollars traded<extra></extra>",
     )
@@ -1520,15 +1550,14 @@ def render_standoff_panel() -> None:
         series_vals += [100.0 * fl, 100.0 * fh]
         # independence is drawn as a pale halo UNDER the estimate: where the two
         # coincide the halo peeks out on both sides, where they part it stands alone
-        line(sub["both_indep"].dropna(), "Independence (product of marginals)", "#B4BAC6",
+        line(sub["both_indep"].dropna(), "If unlinked (independence)", "#B4BAC6",
              width=3.6, live=o_live["both"]["indep"])
         band(100.0 * sub["both_lo"], 100.0 * sub["both_hi"], NAVY, "band")
-        line(sub["both"].dropna(), "P(both run)", NAVY, width=1.9, tag=True, live=o_live["both"]["p"])
-    elif vmode in ("dep", "field"):
+        line(sub["both"].dropna(), "Both run (estimate)", NAVY, width=1.9, tag=True, live=o_live["both"]["p"])
+    elif vmode == "field":
         band(sub["rho_lo"], sub["rho_hi"], NAVY, "band", alpha=0.09)
-        line(sub["rho"].dropna(), "ρ̂ · Vance–Rubio", NAVY, width=2.4, tag=True, scale=1.0)
-        if vmode == "field":
-            line(sub["field_rho"].dropna(), "Field mean ρ", GREEN, width=1.8, dash="dash", scale=1.0)
+        line(sub["field_rho"].dropna(), "GOP field mean ρ̂", GREEN, width=1.8, dash="dash", scale=1.0)
+        line(sub["rho"].dropna(), "Vance–Rubio link ρ̂", NAVY, width=2.4, tag=True, scale=1.0)
         fig.add_hline(y=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
     else:
         for col, nm, color in (("a", f"{a_s} runs", GREEN), ("b", f"{b_s} runs", BLUE)):
@@ -1562,9 +1591,9 @@ def render_standoff_panel() -> None:
     pos_ok = all((s.dropna() > 0).all() for s in series_vals) if series_vals else False
     log_scale = log_scale and pos_ok
     log_lo = log_hi = None
+    y1_extra, y2_extra = {}, {}
     if log_scale:
-        log_lo, log_hi = (np.log10(float(all_vals[all_vals > 0].min()) * 0.9),
-                          np.log10(float(all_vals.max()) * 1.08))
+        y1_extra, y2_extra, log_lo, log_hi = _log_axis(series_vals, vol_s)
 
     # ── end-labels: a 1-D layout in plot pixels so no two tags ever overlap ───
     # a tag is ≈21px tall and the main plot area ≈371px (the 470px figure less
@@ -1572,7 +1601,7 @@ def render_standoff_panel() -> None:
     # errs on the wide side. Paper coordinates dodge the log-axis annotation quirk.
     # Tags sit just left of the inside tick-label column rather than covering it.
     PLOT_PX, TAG_PX, TAG_OFF, TAG_GAP = 350.0, 21.0, 8.0, 2.0
-    tag_shift = -30.0 if vmode in ("dep", "field") else -14.0
+    tag_shift = -30.0 if vmode == "field" else -14.0
     pitch, lo_lim, hi_lim = TAG_PX + TAG_GAP, TAG_PX / 2 + 1.0, PLOT_PX - TAG_PX / 2 - 1.0
 
     def up_px(v: float) -> float:                # height up the axis, in plot pixels
@@ -1595,9 +1624,9 @@ def render_standoff_panel() -> None:
         fig.add_annotation(x=tx, y=c / PLOT_PX, xref="x", yref="paper", text=txt, showarrow=False,
                            bgcolor=color, font=dict(color="#fff", size=10.5), borderpad=3,
                            xanchor="right", yanchor="middle", xshift=tag_shift)
-    if vmode in ("dep", "field"):
+    if vmode == "field":
         fig.add_annotation(x=0.004, xref="paper", y=0.0, xanchor="left", yanchor="bottom", yshift=2,
-                           text="0 = independence", showarrow=False, bgcolor="rgba(255,255,255,0.85)",
+                           text="0 = no link", showarrow=False, bgcolor="rgba(255,255,255,0.85)",
                            font=dict(size=10, color="#666"))
 
     fig.add_annotation(
@@ -1614,17 +1643,7 @@ def render_standoff_panel() -> None:
         ],
         rangeslider=dict(visible=True, bgcolor=SLIDER_BG, bordercolor=SLIDER_BORDER, thickness=0.085),
     )
-    y1_extra, y2_extra = {}, {}
-    if log_scale:
-        y1_extra = {"range": [log_lo, log_hi]}
-        pos_v = vol_s[vol_s > 0]
-        if len(pos_v):
-            # keep the bars in the bottom ~28% of the plot as in linear mode: a
-            # log axis spanning only the data's few decades would let them swamp the lines
-            vb, vt = np.log10(max(float(pos_v.quantile(0.10)) * 0.5, 1e-2)), np.log10(vol_cap)
-            span = max(vt - vb, 0.5)
-            y2_extra = {"range": [vb, vb + span / 0.28]}
-    else:
+    if not log_scale:
         y1_extra = {"range": [y_lo, y_hi]}
     fig.update_layout(
         yaxis=dict(side="right", gridcolor=GRID, zeroline=False, tickfont=dict(size=11, color="#666"),
@@ -1653,7 +1672,7 @@ def render_standoff_panel() -> None:
 <div class="readout-grid">
   <div><span class="rl">P({a_s} runs) · marginal</span><b>{_pct(A["p"])}</b></div>
   <div><span class="rl">P({b_s} runs) · marginal</span><b>{_pct(B["p"])}</b></div>
-  <div><span class="rl">Dependence ρ̂ (tetrachoric)</span><b>{_rho(S["rho"])}</b></div>
+  <div><span class="rl">Link between the two (ρ̂)</span><b>{_rho(S["rho"])}</b></div>
   <div><span class="rl">ρ̂ {conf}% interval</span><b>{_rho(S["rho_lo"])} to {_rho(S["rho_hi"])}</b></div>
   <div><span class="rl">Mutual information I({a_s[:1]};{b_s[:1]})</span><b>{S["mi_bits"]:.4f} b</b></div>
   <div><span class="rl">Days to Jan 1, 2028</span><b>{S["days_to_deadline"]:,}</b></div>
@@ -1800,13 +1819,13 @@ Bits also add up. The suspense in a two-stage question — first which party, th
             r"""
 Each race's tab publishes the same six readings, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, and so on).
 
-- **E — how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 ruler. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, longshots included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the ruler is fixed, listing a new longshot contract can only nudge E up, never down.
+- **E · Field Openness — how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 ruler. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, longshots included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the ruler is fixed, listing a new longshot contract can only nudge E up, never down.
 
-- **V — how many candidates really have a chance?** V uses the same ruler and the same anchor points, but concentrates on the candidates with genuine chances. Picture it as a bet: two people each pick a winner at random, weighted by the market's odds. V is the percentage chance they pick *different* people — 50 in a two-way tie, 90 in a ten-way tie, 0 in a settled race. A 1¢ longshot is almost never picked, so it barely moves V. Read the two together: when E and V sit close, the odds are spread fairly evenly; when E is well above V, a few frontrunners hold most of the chances and the rest is a long tail of longshots.
+- **V · Frontrunner(s)-ness — how many candidates really have a chance?** V uses the same ruler and the same anchor points, but concentrates on the candidates with genuine chances. Picture it as a bet: two people each pick a winner at random, weighted by the market's odds. V is the percentage chance they pick *different* people — 50 in a two-way tie, 90 in a ten-way tie, 0 in a settled race. A 1¢ longshot is almost never picked, so it barely moves V. Read the two together: when E and V sit close, the odds are spread fairly evenly; when E is well above V, a few frontrunners hold most of the chances and the rest is a long tail of longshots.
 
-- **RV7 / RV30 — how fast are beliefs changing?** E and V are today's snapshot; RV is the speedometer. Each day it measures how far the *whole set of odds* moved, treating the field as one connected system (a gain for one candidate is a loss for the others), then smooths those daily moves over roughly the past week (**RV7**) or month (**RV30**). A candidate doubling from 1¢ to 2¢ counts as a real move; a one-point wobble at 50¢ barely registers. **Higher means a market actively repricing on news; lower means quiet. RV7 above RV30 is a fresh burst, and RV7 below RV30 is a market calming down.** RV's scale is not a percentage, so read it against its own history and across the three races.
+- **RV7 / RV30 · repricing speed — how fast are beliefs changing?** E and V are today's snapshot; RV is the speedometer. Each day it measures how far the *whole set of odds* moved, treating the field as one connected system (a gain for one candidate is a loss for the others), then smooths those daily moves over roughly the past week (**RV7**) or month (**RV30**). A candidate doubling from 1¢ to 2¢ counts as a real move; a one-point wobble at 50¢ barely registers. **Higher means a market actively repricing on news; lower means quiet. RV7 above RV30 is a fresh burst, and RV7 below RV30 is a market calming down.** RV's scale is not a percentage, so read it against its own history and across the three races.
 
-- **T7 / T30 — is the market ahead of schedule or behind?** Tempo judges the recent speed of change against the speed the race *needs*. A set amount of suspense is left (in bits) and a set number of days remain until the election, which implies the even pace at which news would have to arrive to resolve everything on time. Tempo is the actual recent pace divided by that even pace, over roughly a week (**T7**) or a month (**T30**). **1.0×, the dotted line on the chart, is exactly on schedule. Above 1.0× the market is moving faster than the calendar requires: heavy news flow, and some churning back and forth. Below 1.0× it is a quiet, "coiled" market that will have to do more of its resolving later.** Values above 1.0× are common while the election is still far off.
+- **T7 / T30 · weighted repricing speed — is the market ahead of schedule or behind?** Tempo judges the recent speed of change against the speed the race *needs*. A set amount of suspense is left (in bits) and a set number of days remain until the election, which implies the even pace at which news would have to arrive to resolve everything on time. Tempo is the actual recent pace divided by that even pace, over roughly a week (**T7**) or a month (**T30**). **1.0×, the dotted line on the chart, is exactly on schedule. Above 1.0× the market is moving faster than the calendar requires: heavy news flow, and some churning back and forth. Below 1.0× it is a quiet, "coiled" market that will have to do more of its resolving later.** Values above 1.0× are common while the election is still far off.
 
 Put together: E and V say how undecided the race is, RV how fast beliefs are moving, and T whether that speed is ahead of or behind the schedule the calendar requires.
 """
@@ -1816,15 +1835,15 @@ Put together: E and V say how undecided the race is, RV how fast beliefs are mov
             r"""
 These indices combine the three races to answer questions no single race can: how much of the general election's suspense is about *which party* and how much about *which person*, and whether some nominees would be stronger than others.
 
-- **G28-SPLIT — which party, or which person?** G28-SPLIT breaks the general election's total suspense into its two natural questions and plots both in bits. **Party/Bloc** is "which party wins the presidency?" and **Primaries** is "who, inside that party, is the candidate?" The two lines always add up to **Total G28**. When most of the total sits in the Primaries line, the nominations are the big unknown; as nominees lock in, the suspense shifts to the party question.
+- **G28-SPLIT — which party, or which person?** G28-SPLIT breaks the total suspense about who wins the presidency into its two natural questions and plots both in bits. **General Election Uncertainty** is "which party wins the presidency?" and **Primary Uncertainty** is "who, inside that party, is the nominee?" The two always add up to **Total Uncertainty**. When most of the total sits in the Primary line, the nominations are the big unknown; as nominees lock in, the suspense shifts to the party question.
 
-- **G28-PARTY — is the general election a toss-up?** G28-PARTY is the headline number on the tab. It keeps only one question — Democrat or Republican? — and scores it from **0 to 1 bit: 1.00 is a perfect 50/50 toss-up and 0.00 means one party is a lock.** It is a competitiveness meter, not a direction indicator: a 64%-to-36% lead still reads 0.94, because a race that lopsided remains almost a coin flip in terms of suspense. For who is ahead, use the **Dem / Rep two-party share** shown beside it.
+- **G28-PARTY — how close is the general election to a 50/50 toss-up?** This is *toss-up-ness*, the headline number on the tab. It keeps only one question — Democrat or Republican? — and scores it from **0 to 1: 1.00 is a dead-even 50/50 and 0.00 means one party is a lock.** **It is not Total Uncertainty.** Total Uncertainty also carries the who-is-the-nominee question, so it runs to several bits while toss-up-ness can never exceed 1. Toss-up-ness is the General Election Uncertainty line of G28-SPLIT stripped of everyone who is neither a Democrat nor a Republican (the unlisted residual included). It is a competitiveness meter, not a direction indicator: a 64%-to-36% lead still reads 0.94, because a race that lopsided remains almost a coin flip in terms of suspense. For who is ahead, use the **Dem / Rep two-party share** shown beside it.
 
-- **ELECT-KL — do the general-election and primary markets rank a party's candidates differently?** For each party, ELECT-KL compares how the party's primary market rates its candidates with how the general-election market rates the same people. If every candidate were seen as equally electable, the two rankings would match and the reading would be **0**. Anything higher means the market expects some candidates to do better in the general election than others — an *electability gap*. Readings are small (hundredths of a bit), so compare the two parties and watch the trend. The table under the chart shows the idea candidate by candidate: **P(Pres | Nom)** is the implied chance of winning the presidency *if* nominated.
+- **ELECT-KL — do the primary and general-election markets rank a party's candidates differently?** For each party, ELECT-KL compares how the party's primary market rates its candidates with how the general-election market rates the same people. If every candidate were seen as equally electable, the two rankings would match and the reading would be **0**. Anything higher means the market expects some candidates to do better in the general election than others — an *electability gap*. Readings are small (hundredths of a bit), so compare the two parties and watch the trend. On the chart, **GOP** and **Dem** are the two parties and **Combined** blends them, weighted by each party's chance of winning the presidency. The table underneath shows the idea candidate by candidate: **Wins if nominated** is the implied chance of winning the presidency *if* nominated.
 
-- **TEMPO-ALL — which race is moving fastest?** TEMPO-ALL puts the 30-day Information Tempo of all three races on one chart, each scored against its own schedule.
+- **TEMPO-ALL — which race is repricing fastest?** TEMPO-ALL, the Weighted Repricing Rate, puts the 30-day information tempo of all three races on one chart — **Democratic primary**, **Republican primary** and **General election** — each scored against its own schedule.
 
-- **The other readouts on this tab.** **Party Share of G28** is the share of the general election's total suspense that is about which party rather than which candidate, and **Within-Party Primary** is the rest. **Combined Elect. KL** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
+- **The other readouts on this tab.** **Party Share of Total** is the share of the total suspense that is about which party rather than which candidate, and **Primary Uncertainty** is the rest. **Combined Electability Divergence** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
 """
         )
         _about_h4("Standoff readings: Vance & Rubio tab")
@@ -1834,15 +1853,13 @@ The **Vance & Rubio Standoff** tab answers four questions about two separate yes
 
 - **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *Intraday* when today's trading is included). The line under the chart's readout repeats all four as independence would give them.
 
-The chart underneath has five views, chosen from its dropdown; in every one, a dashed extension carries the last completed day to the latest live reading.
+The chart underneath has four views, chosen from its dropdown; in every one, a dashed extension carries the last completed day to the latest live reading.
 
-- **VRS-OUTCOMES — what are the four odds, and how have they moved?** The default view, and the tab's headline as a history: all four answers — *Vance only, Rubio only, both run, neither runs* — as four lines in percent, each wrapped in its 90% interval. Each day's point combines that day's two prices with the dependence measured up to that day, and the four always add to 100%. **Read it for movement: lines crossing mean probability is shifting between outcomes, and narrowing bands mean the answers are firming up as history accrues.** The bars along the bottom are money traded, weighted the same way as on every other tab.
+- **VRS-OUTCOMES — what are the four odds, and how have they moved?** The default view, and the tab's headline as a history: all four answers — *Vance only, Rubio only, both run, neither runs* — as four lines in percent, each wrapped in its 90% interval. Each day's point combines that day's two prices with the link between them as measured up to that day, and the four always add to 100%. **Read it for movement: lines crossing mean probability is shifting between outcomes, and narrowing bands mean the answers are firming up as history accrues.** The bars along the bottom are money traded, weighted the same way as on every other tab.
 
-- **VRS-BOTH — does "both run" hinge on dependence?** A close-up of the one answer that carries all of the dependence — the other three follow from it and the two prices, so one panel is enough to judge it. The navy line is the estimate with its 90% interval. The pale line behind it is the **independence benchmark**, Vance's odds × Rubio's odds: what "both" would be if the decisions had nothing to do with each other. The shaded region is the **Fréchet bounds**, the widest range the two prices alone allow, from a perfect standoff to perfect lockstep. **The estimate must sit inside the shaded region; where it hugs the pale line, dependence barely matters.**
+- **VRS-BOTH — what are the odds both run, and does the link between the two decisions matter?** The "both run" answer on its own, with its 90% interval. The two references show what the link is worth. The pale line is the odds **if the two decisions were unlinked**: simply Vance's odds × Rubio's odds. The shaded band is every value the two prices alone could be consistent with, from one decision ruling the other out to the two moving in lockstep. **Where the navy estimate hugs the pale line, the link barely matters; the further it sits toward the top or bottom of the band, the more the market is pricing the two decisions as helping or hurting each other.**
 
-- **VRS-DEP — do the two decisions move together?** This is **dependence ρ**, the one ingredient the two prices cannot give you, plotted day by day from the first day there was enough history to estimate it, with its 90% interval and a dotted line at 0. **0 means independent** — knowing about one tells you nothing about the other. **Above 0** the market moves them the same way (they get in, or sit out, together); **below 0** it is a standoff (one getting in makes the other less likely). It is measured from how the two contracts' prices have moved together day to day, and it is the smallest and least certain number on the tab: **a band straddling the dotted line means no dependence the history can make out.**
-
-- **VRS-FIELD — is this pair like every other pair?** The same ρ line plus a dashed green one: the **field mean**, the average dependence between every pair of candidates in the same "who will run?" event whom the market still treats as undecided. **If the pair tracks the field, the market is pricing Vance and Rubio like any other two candidates; a persistent gap would mean it treats this relationship as special.**
+- **VRS-FIELD — are the two decisions linked, and is their link typical?** The navy line is the **link** (labelled *dependence ρ* elsewhere on the tab): how much the two odds move together from day to day. **It is an ordinary correlation, measured on the two contracts' daily price moves, and it runs from −1 to +1 — a negative link counts exactly as much as a positive one.** **+1** means they always move the same way (one getting in always comes with the other getting in), **−1** that they always move opposite ways (one getting in always comes with the other sitting out), and **0** that a move in one tells you nothing about the other. The shaded band is the link's 90% interval and the dotted line marks 0. **A band straddling the dotted line means the history so far cannot tell the link from no link at all.** The dashed green line is the **GOP field mean**, the same kind of link averaged over every other pair of candidates in the "who will run?" event whom the market still treats as undecided: **if the navy line tracks it, the market is pricing Vance and Rubio like any other pair.**
 
 - **VRS-RUN — where do the two odds come from?** The inputs: the two contracts' own prices — the odds that Vance runs and that Rubio runs, in percent — taken straight from the market with nothing to devig, because more than one candidate can run. A short vertical tick marks the closing bid and ask on the days both exist. **Everything else on the tab is built from these two lines and ρ.** It is also the only view that reaches back to the pair's first day of trading: the four answers need 180 days of history before they exist.
 
@@ -1850,13 +1867,13 @@ The rest of the tab stays the same in every view.
 
 - **The 2×2 today** draws the four outcomes as areas that add up to 100%: the left column is Vance running, with a width equal to his odds, and the bottom part is Rubio running.
 
-- **What dependence could do** plots each answer for every possible ρ from −1 to +1. Where the curves are flat around the estimate, the answers do not hinge on it.
+- **What dependence could do** plots each answer for every possible link, ρ from −1 to +1 — a standoff (negative) just as much as lockstep (positive). Where the curves are flat around the estimate, the answers do not hinge on it.
 
 - **Is this pair special?** compares the Vance–Rubio dependence with the dependence between every other pair of contracts in the same Kalshi event — the field mean behind VRS-FIELD, shown pair by pair. A pair in the middle of the pack is being priced like any other two candidates.
 
 - **The robustness table** recomputes P(both run) under every other reasonable way of measuring dependence — longer horizons, synchronized trading days, the price scale, the field average. If the rows agree, the answer does not rest on one method.
 
-- **Mutual information** is how many bits learning one decision tells you about the other; it is 0 under independence. **P(Rubio runs | Vance runs)** and **P(Rubio runs | Vance doesn't)** are the conditionals behind ρ.
+- **Mutual information** is a separate readout that feeds nothing in the answers: how many bits learning one decision tells you about the other, 0 when there is no link. The answers use the correlation ρ, not this number. **P(Rubio runs | Vance runs)** and **P(Rubio runs | Vance doesn't)** are the conditionals behind ρ.
 
 - **The remaining readouts.** **P(both) 52-Week High / Low** are that answer's extremes over the past year, **Joint history** is the number of daily moves behind ρ, and **Days to Jan 1, 2028** counts down to the contracts' deadline.
 """
@@ -1911,7 +1928,7 @@ The total belief revision ahead of the market is fixed, in expectation, by today
         _about_h4("3. Per-market indices")
         st.markdown(
             r"""
-**E — Shannon dispersion**
+**E — Shannon dispersion (Field Openness)**
 
 - *Mechanical:* $H_t=-\sum_{\hat p_{i,t}>0}\hat p_{i,t}\ln\hat p_{i,t}$, ${}^1D_t=e^{H_t}$ and
 
@@ -1924,7 +1941,7 @@ The total belief revision ahead of the market is fixed, in expectation, by today
 
   $H_t$ is the expected KL information flow between now and resolution, the market's remaining information budget, and ${}^1D_t$ is its perplexity: the number of equally likely candidates that would carry the same uncertainty. E places that on a 0–100 scale with fixed anchors (0, 50 and 90 at a 1-, 2- and 10-way tie). Nothing is divided by the field size, so E's scale does not depend on how many contracts are listed, and a new listing, which only ever adds uncertainty, can only raise E.
 
-**V — Gini–Simpson**
+**V — Gini–Simpson variance (Frontrunner(s)-ness)**
 
 - *Mechanical:*
 
@@ -1934,9 +1951,9 @@ The total belief revision ahead of the market is fixed, in expectation, by today
 
   $$\mathbb E\Big[\sum_{s=t+1}^{T}\|\hat p_s-\hat p_{s-1}\|_2^2\,\Big|\,\mathcal F_t\Big]=\sum_i\hat p_{i,t}\big(1-\hat p_{i,t}\big)$$
 
-  $\text{V}_t/100$ is the expected sum of squared steps of the probability vector before settlement — the "variance budget" of the chart label — equivalently the trace of the terminal multinomial covariance, $1-\text{HHI}$, or the probability that two odds-weighted draws disagree on the winner. Because ${}^1D_t\ge{}^2D_t$, $0\le\text{V}_t\le\text{E}_t<100$, with equality only for a uniform field. The gap is the uncertainty in the longshot tail beyond the top contenders.
+  $\text{V}_t/100$ is the expected sum of squared steps of the probability vector before settlement — the "Gini–Simpson variance" of the chart label — equivalently the trace of the terminal multinomial covariance, $1-\text{HHI}$, or the probability that two odds-weighted draws disagree on the winner. Because ${}^1D_t\ge{}^2D_t$, $0\le\text{V}_t\le\text{E}_t<100$, with equality only for a uniform field. The gap is the uncertainty in the longshot tail beyond the top contenders.
 
-**RV7 / RV30 — Fisher–Rao velocity**
+**RV7 / RV30 — Fisher–Rao velocity (repricing speed)**
 
 - *Mechanical:* score each consecutive daily pair by the geodesic distance
 
@@ -1946,7 +1963,7 @@ The total belief revision ahead of the market is fixed, in expectation, by today
 - *Information-theoretic:* by Čencov's theorem Fisher–Rao is the only Riemannian metric on the simplex that is invariant under sufficient statistics, so it scores the field's move as one constrained object rather than candidate by candidate. For small steps $d_t^2\approx\sum_i(\Delta\hat p_i)^2/\hat p_i\approx 2\,D_{KL}(\hat p_t\,\|\,\hat p_{t-1})$, which ties it to E's budget: $\text{RV}^2/(2\ln 2)$ is approximately annualized bits of KL flow. The same form explains its behavior at the edges: a move from 1¢ to 2¢ counts as real, a one-point wobble at 50¢ barely registers, and nothing blows up or needs clipping at $\hat p=0$.
 - *Smoothing:* zero-mean RMS, because a multi-day repricing trend is signal rather than a mean to subtract; exponential weights react at once to a discrete shock (a withdrawal, a debate) and fade without the day-8 and day-31 cliffs of a rectangular window; 365 because these markets trade weekends.
 
-**T7 / T30 — Information Tempo**
+**T7 / T30 — Information Tempo (weighted repricing speed)**
 
 - *Mechanical:*
 
@@ -1966,13 +1983,13 @@ Every G28VIX candidate is matched by name to D28VIX or to R28VIX; names in neith
 
 $$H(G)=\underbrace{H(P_{\text{Dem}},P_{\text{Rep}},P_{\text{Other}})}_{\text{Party/Bloc}}+\underbrace{\sum_b P_b\,H\big(\hat p^G_{\cdot\mid b}\big)}_{\text{Primaries}}$$
 
-- *Mechanical:* the identity is exact, so the components add to **Total G28**, which is G28VIX's own entropy in bits. **Party/Bloc** is the entropy of the bloc shares and **Primaries** their probability-weighted average of G28VIX's within-bloc entropies. Also reported: $H(\hat p^G_{\cdot\mid\text{Dem}})$ and $H(\hat p^G_{\cdot\mid\text{Rep}})$ — the general-election market's view of each nomination, not the primary market's — and **Party Share** $=100\,H(\text{Bloc})/H(G)$.
-- *Information-theoretic:* the chain rule of entropy. Identifying the winner takes two questions, which bloc and then who within it, and the split is the entropy carried by each. **Party Share** is the fraction of general-election uncertainty that is inter-party.
+- *Mechanical:* the identity is exact, so the components add to **Total Uncertainty**, which is G28VIX's own entropy in bits. **General Election Uncertainty** (Party/Bloc) is the entropy of the bloc shares and **Primary Uncertainty** (Primaries) their probability-weighted average of G28VIX's within-bloc entropies. Also reported: $H(\hat p^G_{\cdot\mid\text{Dem}})$ and $H(\hat p^G_{\cdot\mid\text{Rep}})$ — the general-election market's view of each nomination, not the primary market's — and **Party Share of Total** $=100\,H(\text{Bloc})/H(G)$.
+- *Information-theoretic:* the chain rule of entropy. Identifying the winner takes two questions, which bloc and then who within it, and the split is the entropy carried by each. **Party Share of Total** is the fraction of general-election uncertainty that is inter-party.
 
-**G28-PARTY — two-party toss-up entropy $H_2$.**
+**G28-PARTY — two-party toss-up-ness $H_2$.**
 
 - *Mechanical:* $H_2=h\big(P_{\text{Dem}}/(P_{\text{Dem}}+P_{\text{Rep}})\big)\in[0,1]$ bit, the binary entropy function of the two-party split, reported with the two-party shares themselves.
-- *Information-theoretic:* the entropy of the winning party conditional on the winner being a Democrat or a Republican. It discards the residual and the within-party question, leaving exactly one bit when the blocs are even and zero when one is certain. As nominations settle and Primaries goes to zero, $H_2$ becomes most of what is left.
+- *Information-theoretic:* the entropy of the winning party conditional on the winner being a Democrat or a Republican. It discards the residual and the within-party question, leaving exactly one bit when the blocs are even and zero when one is certain. As nominations settle and Primary Uncertainty goes to zero, $H_2$ becomes most of what is left; until then Total Uncertainty is the larger number, because it still carries the nominee question.
 
 **ELECT-KL — electability divergence.**
 
@@ -1985,9 +2002,9 @@ $$H(G)=\underbrace{H(P_{\text{Dem}},P_{\text{Rep}},P_{\text{Other}})}_{\text{Par
 
   $$\text{ELECT-KL}_b=\mathbb E_q[\log_2 r]-\log_2\mathbb E_p[r]\ge 0$$
 
-  That is the general-election market's expected log-electability minus the log of the party's average electability under primary weights. It is zero if and only if every candidate is equally electable; otherwise it is the information gained about the eventual president by ranking the party's candidates as the general-election market does rather than as the primary does. The candidate table reports $r_i$ directly as $\hat p^G_i/\hat p^{\text{Primary}}_i$. These are separate markets, so part of any divergence is cross-market inconsistency rather than a true electability signal.
+  That is the general-election market's expected log-electability minus the log of the party's average electability under primary weights. It is zero if and only if every candidate is equally electable; otherwise it is the information gained about the eventual president by ranking the party's candidates as the general-election market does rather than as the primary does. The candidate table reports $r_i$ directly as $\hat p^G_i/\hat p^{\text{Primary}}_i$, under **Wins if nominated**. These are separate markets, so part of any divergence is cross-market inconsistency rather than a true electability signal.
 
-**TEMPO-ALL.** The three markets' T30 series over their common days. No new math; a convenience overlay.
+**TEMPO-ALL (Weighted Repricing Rate).** The three markets' T30 series over their common days. No new math; a convenience overlay.
 """
         )
         _about_h4("5. Vance–Rubio Standoff (VRS)")
@@ -2003,7 +2020,7 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 
   The joint is the product of the marginals plus the remaining quadratic covariation of the two price paths — the cross-contract analogue of the variance budget behind V — which is why dependence can be read off the realized co-movement of the two prices.
 
-- *Estimating dependence.* On the probit scale $z_t=\Phi^{-1}(M_t)$ a diffuse-information price is homoskedastic, so the Pearson correlation $\hat\rho$ of the daily innovations $\Delta z_V$, $\Delta z_R$ over the full joint history estimates the correlation of the two decisions' latent propensities — the tetrachoric correlation of the $2\times2$ table. Its 90% interval comes from a seeded circular block bootstrap (10-day blocks, 2,000 resamples); $\hat\rho$ is published once 180 joint days exist, and the expanding band scales that precision by history length.
+- *Estimating dependence.* On the probit scale $z_t=\Phi^{-1}(M_t)$ a diffuse-information price is homoskedastic, so the Pearson correlation $\hat\rho$ of the daily innovations $\Delta z_V$, $\Delta z_R$ over the full joint history estimates the correlation of the two decisions' latent propensities — the tetrachoric correlation of the $2\times2$ table. Its 90% interval comes from a seeded circular block bootstrap (10-day blocks, 2,000 resamples); $\hat\rho$ is published once 180 joint days exist, and the expanding band scales that precision by history length. This is genuine co-movement, not an information measure: $\hat\rho\in[-1,1]$, and a negative estimate — one entry crowding the other out — enters the joint exactly as a positive one does. Mutual information is reported alongside but feeds nothing.
 
 - *The joint.* A Gaussian copula
 
@@ -2017,20 +2034,17 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 
 - *Robustness.* Newey–West long-run correlations (5- and 10-day bandwidth) undo the bid–ask-bounce attenuation of thin closes; 5- and 21-day overlapping innovations, both-traded days only, the price scale and a trailing 180-day window probe horizon and sample. The *field mean* is the average pairwise dependence across every contract in the event traded on ≥ 60 days with an expanding median price in $[0.10,\,0.92]$ (block-bootstrap interval over those pairs), and the pair's percentile rank within it says whether Vance–Rubio is priced like any other pair.
 
-**The five chart views.** Each re-plots the daily table and shares the volume bars (the pair's pooled risk dollars) and the dashed extension to the live reading.
+**The four chart views.** Each re-plots the daily table and shares the volume bars (the pair's pooled risk dollars) and the dashed extension to the live reading.
 
 - **VRS-OUTCOMES — the 2×2 as four series.**
   - *Composition:* the four cells in percent, $100\,P_t(A\cap B^c)$, $100\,P_t(A^c\cap B)$, $100\,P_t(A\cap B)$ and $100\,P_t(A^c\cap B^c)$, each from that day's $M_t,N_t$ and the $\hat\rho_t$ in force, banded by the same cells at the edges of $\hat\rho_t$'s interval; they sum to 100 at every date.
   - *Purpose:* the answers as a history rather than a snapshot: where probability has moved between cells, and how fast the intervals contract as joint history accrues.
 - **VRS-BOTH — one cell against its two references.**
-  - *Composition:* $100\,P_t(A\cap B)$ with its band, the independence benchmark $100\,M_tN_t$, and the Fréchet envelope $\big[\,100\max(0,\,M_t+N_t-1),\;100\min(M_t,N_t)\,\big]$ as a shaded region.
-  - *Purpose:* $P(A\cap B)$ is the only cell that depends on $\hat\rho$; the other three are it plus a marginal. One panel therefore carries the whole dependence correction — the gap to the benchmark — set against the width of what the marginals alone leave open.
-- **VRS-DEP — the estimate and its precision.**
-  - *Composition:* the expanding $\hat\rho_t$, the probit-innovation correlation over all joint days to $t$ from the 180th, with its Fisher-$z$ band, against the line at 0.
-  - *Purpose:* stability and precision. A drifting $\hat\rho_t$ is a market changing how it prices the pair; the band contracts at roughly $n_t^{-1/2}$, and while it spans 0 the dependence is not distinguishable from none.
-- **VRS-FIELD — the pair against the event.**
-  - *Composition:* $\hat\rho_t$ as above, with the field mean $\bar\rho_t$: the equal-weighted average pairwise probit-innovation correlation over every contract in the event that by $t$ has traded on ≥ 60 days and has an expanding median price in $[0.10,\,0.92]$, each pair needing ≥ 60 paired innovations.
-  - *Purpose:* a benchmark. $\bar\rho_t$ is what dependence between two run decisions looks like in general, so the pair's distance from it is the evidence on whether Vance–Rubio is priced as a special relationship.
+  - *Composition:* $100\,P_t(A\cap B)$ with its band, the odds if the two decisions were unlinked, $100\,M_tN_t$, and the Fréchet envelope $\big[\,100\max(0,\,M_t+N_t-1),\;100\min(M_t,N_t)\,\big]$ — every value the marginals alone permit, from perfect opposition to perfect lockstep — as a shaded region.
+  - *Purpose:* $P(A\cap B)$ is the only cell that depends on $\hat\rho$; the other three are it plus a marginal. One panel therefore carries the whole dependence correction — the gap to the unlinked line, upward for $\hat\rho>0$ and downward for $\hat\rho<0$ — set against the width of what the marginals alone leave open.
+- **VRS-FIELD — the link, and the pair against the event.**
+  - *Composition:* $\hat\rho_t$ — the expanding Pearson correlation of the two contracts' daily probit innovations, from the 180th joint day — with its Fisher-$z$ band and the line at 0, plus the field mean $\bar\rho_t$: the equal-weighted average pairwise probit-innovation correlation over every contract in the event that by $t$ has traded on ≥ 60 days and has an expanding median price in $[0.10,\,0.92]$, each pair needing ≥ 60 paired innovations.
+  - *Purpose:* the link itself. Its sign says whether the market prices the decisions as helping or hurting each other, and its band how precisely the history pins that down — contracting at roughly $n_t^{-1/2}$, and while it spans 0 the link is indistinguishable from none. $\bar\rho_t$ is the benchmark: what dependence between two run decisions looks like in general, so the pair's distance from it is the evidence on whether Vance–Rubio is priced as a special relationship.
 - **VRS-RUN — the marginals.**
   - *Composition:* $100\,M_t$ and $100\,N_t$, the denoised YES closes (closing-window midpoint or VWAP, forward-filled after first trade), each with a vertical marker spanning the closing bid–ask where one exists, extended to the live tick.
   - *Purpose:* the inputs, undevigged because the contracts are independent binaries. Every other number on the tab is a function of these two lines and $\hat\rho$, and this is the only view over the full joint history — the cells begin where $\hat\rho$ does.
@@ -2041,7 +2055,7 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
         _about_h4("6. Display fields")
         st.markdown(
             r"""
-- *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines $H_2$ with its 1-day change.
+- *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines toss-up-ness ($H_2$) with its 1-day change.
 
 - *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
 
