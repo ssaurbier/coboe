@@ -1462,7 +1462,7 @@ def render_standoff_panel() -> None:
         legend = "".join(lg(VRS_COLORS[k], VRS_SHORT[k]) for k in VRS_ORDER)
         export_cols = VRS_ORDER + [f"{k}_lo" for k in VRS_ORDER] + [f"{k}_hi" for k in VRS_ORDER] + ["rho"]
     elif vmode == "both":
-        legend = (lg(NAVY, "Both run (estimate)") + lg("#B4BAC6", "If unlinked")
+        legend = (lg(NAVY, "Both run (estimate)") + lg(CRIMSON, "If unlinked")
                   + '<span class="lg"><span class="lg-bar" style="background:#C9CDD6;opacity:1"></span>Range from prices alone</span>')
         export_cols = ["both", "both_lo", "both_hi", "both_indep", "both_frechet_lo", "both_frechet_hi"]
     elif vmode == "field":
@@ -1548,10 +1548,11 @@ def render_standoff_panel() -> None:
                         fill="tonexty", fillcolor="rgba(61,66,81,0.12)", hoverinfo="skip",
                         showlegend=False, name="Frechet")
         series_vals += [100.0 * fl, 100.0 * fh]
-        # independence is drawn as a pale halo UNDER the estimate: where the two
-        # coincide the halo peeks out on both sides, where they part it stands alone
-        line(sub["both_indep"].dropna(), "If unlinked (independence)", "#B4BAC6",
-             width=3.6, live=o_live["both"]["indep"])
+        # independence is a red halo UNDER the estimate: where the two coincide
+        # it shows as a red edge on both sides of the navy line, where they part
+        # it stands alone
+        line(sub["both_indep"].dropna(), "If unlinked (independence)", CRIMSON,
+             width=5.2, live=o_live["both"]["indep"])
         band(100.0 * sub["both_lo"], 100.0 * sub["both_hi"], NAVY, "band")
         line(sub["both"].dropna(), "Both run (estimate)", NAVY, width=1.9, tag=True, live=o_live["both"]["p"])
     elif vmode == "field":
@@ -1790,13 +1791,16 @@ def render_about_panel() -> None:
         st.markdown('<div class="about-h2">Summary</div>', unsafe_allow_html=True)
         st.markdown(
             """
-CoBOE measures how uncertain the 2028 U.S. presidential race is, and how fast the market is changing its mind. We publish three indices — **D28VIX** for the Democratic primary, **R28VIX** for the Republican primary, and **G28VIX** for the general election — each computed from every trade on Kalshi's candidate contracts; a **Cross-Market (X28)** tab that reads the three races together; and a **Vance & Rubio Standoff (VRS)** tab that reads two "will they run?" contracts jointly. The strip at the top of every tab shows each index's latest value and daily change.
+For background on information theory, see [Shannon Entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)), a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
 
-The CBOE's VIX reads uncertainty out of an options chain. A political race has no options chain — only win contracts — so each index is computed directly from the candidates' prices, using the arithmetic of information (bits and entropy) rather than a fitted forecasting model.
+CoBOE variously measures how uncertain the 2028 U.S. presidential race is. We publish three indices:
+— **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts.
+- The **Cross-Market (X28)** tab tracks implied probabilities the three races together.  
+- The **Vance & Rubio Standoff (VRS)** tab prices the two "will they run?" contracts jointly. 
 
-For background on information theory, see [Shannon entropy](https://en.wikipedia.org/wiki/Entropy_(information_theory)) — a statistical measure of both remaining uncertainty and expected new information revealed before an outcome settles.
+NB: The CBOE's VIX prices uncertainty out of an options chain. Kalshi data has no public options chain. Only trades are available, so each index is computed directly from the candidates' prices, using the arithmetic of information (bits and entropy) rather than a fitted forecasting model.
 
-**Quick Variable Explanations** is written for everyone. **Complete Variable Explanations**, further down, gives the full definitions for specialists.
+**Quick Variable Explanations** is written for everyone. **Complete Variable Explanations**, further down, gives the full definitions for those seeking methodological detail.
 """
         )
 
@@ -1807,78 +1811,84 @@ For background on information theory, see [Shannon entropy](https://en.wikipedia
         _about_h4("The one idea behind everything: bits")
         st.markdown(
             r"""
-Every index on this page measures **uncertainty**, and uncertainty is counted in **bits**. One bit is the suspense of a single fair coin flip: you don't know the answer now, and learning the answer later delivers exactly one bit of information. Two evenly matched candidates hold one coin flip's worth of suspense (1 bit), eight evenly matched candidates hold three (3 bits), and a decided race holds none (0 bits). A strong frontrunner leaves only a fraction: with one candidate at 90%, the race keeps just 0.47 bits of suspense.
+Every index on this page measures **uncertainty**, and uncertainty is measured in **bits**. One bit is the marginal data of a single fair coin flip: you don't know the answer now, and learning the answer later delivers exactly one bit of information. Two evenly matched candidates hold one coin flip's worth of suspense (1 bit), eight evenly matched candidates hold three (3 bits), and a decided race holds none (0 bits). A strong frontrunner leaves only a fraction: with one candidate at 90%, the race keeps just 0.47 bits of suspense.
 
-The idea that makes all of this work is that **the uncertainty in a race today is the same quantity as the information its result will reveal**. That is why "how uncertain is this race?" can be read straight off market prices, without any guess about what will happen.
+The idea that makes all of this work: **the uncertainty in a race today is the same quantity as the information its result will reveal**. That is why "how uncertain is this race?" can be read straight off market prices, without needing to guess or predict what will happen.
 
-Bits also add up. The suspense in a two-stage question — first which party, then which candidate — is simply the suspense of each stage added together. The cross-market indices rely on this.
+Bits also add up. Election information can be variously parsed, e.g. by party: first which party, then which candidate - which is simply the cumulative and quantitative suspense of each stage added together. The cross-market indices rely on this.
 """
         )
         _about_h4("Market tab readings: D28VIX, R28VIX and G28VIX")
         st.markdown(
             r"""
-Each race's tab publishes the same six readings, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, and so on).
+Each race's tab publishes the same six readings, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, etc).
 
-- **E · Field Openness — how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 ruler. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, longshots included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the ruler is fixed, listing a new longshot contract can only nudge E up, never down.
+- **E · Field Openness: how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 scale. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, long-tails included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the scale is fixed, listing a new longshot contract can only nudge E up, never down.
 
-- **V · Frontrunner(s)-ness — how many candidates really have a chance?** V uses the same ruler and the same anchor points, but concentrates on the candidates with genuine chances. Picture it as a bet: two people each pick a winner at random, weighted by the market's odds. V is the percentage chance they pick *different* people — 50 in a two-way tie, 90 in a ten-way tie, 0 in a settled race. A 1¢ longshot is almost never picked, so it barely moves V. Read the two together: when E and V sit close, the odds are spread fairly evenly; when E is well above V, a few frontrunners hold most of the chances and the rest is a long tail of longshots.
+- **V · Frontrunner(s)-ness: how many candidates really have a chance?** V uses the same scale and the same anchor points, but concentrates on the candidates with genuine chances. Conceptually, two people each pick a winner at random, weighted by the market's odds. V is the percentage chance they pick *different* people - 50 in a two-way tie, 90 in a ten-way tie, 0 in a settled race. An outside candidate / long-tail is almost never picked, so it barely moves V. Reading the two together, when E and V sit close, the odds are spread fairly evenly; when E is well above V, a few frontrunners hold most of the chances and the rest is a long tail of longshots.
 
-- **RV7 / RV30 · repricing speed — how fast are beliefs changing?** E and V are today's snapshot; RV is the speedometer. Each day it measures how far the *whole set of odds* moved, treating the field as one connected system (a gain for one candidate is a loss for the others), then smooths those daily moves over roughly the past week (**RV7**) or month (**RV30**). A candidate doubling from 1¢ to 2¢ counts as a real move; a one-point wobble at 50¢ barely registers. **Higher means a market actively repricing on news; lower means quiet. RV7 above RV30 is a fresh burst, and RV7 below RV30 is a market calming down.** RV's scale is not a percentage, so read it against its own history and across the three races.
+- **RV7 / RV30 · repricing speed: how fast are beliefs changing?** E and V are today's snapshot of uncertainty, and RV is the speedometer. Each day it measures how far the *whole set of odds* moved, treating the field as one connected system (a gain for one candidate is a loss for the others), then smooths those daily moves over the past week (**RV7**) or month (**RV30**). A candidate doubling from 1¢ to 2¢ counts as a real move; a one-point wobble at 50¢ barely registers. **Higher means a market actively repricing on news, lower is a quiet market.** Consider these rolling averages of historical repricing rates.
 
-- **T7 / T30 · weighted repricing speed — is the market ahead of schedule or behind?** Tempo judges the recent speed of change against the speed the race *needs*. A set amount of suspense is left (in bits) and a set number of days remain until the election, which implies the even pace at which news would have to arrive to resolve everything on time. Tempo is the actual recent pace divided by that even pace, over roughly a week (**T7**) or a month (**T30**). **1.0×, the dotted line on the chart, is exactly on schedule. Above 1.0× the market is moving faster than the calendar requires: heavy news flow, and some churning back and forth. Below 1.0× it is a quiet, "coiled" market that will have to do more of its resolving later.** Values above 1.0× are common while the election is still far off.
+- **T7 / T30 · weighted repricing speed: is the market ahead of schedule or behind?** Similar to RV, Adding tempo judges the recent speed of change against the speed the race *"needs"*. A set amount of uncertainty is left (in bits) and a set number of days remain until the election, which implies the even pace at which news would have to arrive to resolve everything on time. Tempo is the actual recent pace divided by that even pace, over roughly a week (**T7**) or a month (**T30**). **1.0×, the dotted line on the chart, is exactly on schedule. Above 1.0× the market is moving faster than the calendar requires: heavy news flow, and some churning back and forth. Below 1.0× it is a quiet, "coiled" market that will have to do more of its resolving later.** Values above 1.0× are probably to be expected while the election is still far off.
 
-Put together: E and V say how undecided the race is, RV how fast beliefs are moving, and T whether that speed is ahead of or behind the schedule the calendar requires.
+In summary: E and V track how undecided the race is, RV tracks how fast beliefs are moving, and T whether that speed is ahead of or behind the schedule the calendar requires.
 """
         )
         _about_h4("Cross-market readings: X28 tab")
         st.markdown(
             r"""
-These indices combine the three races to answer questions no single race can: how much of the general election's suspense is about *which party* and how much about *which person*, and whether some nominees would be stronger than others.
+These indices combine the three races to answer questions about general election pass through: how much of the general election's uncertainty is about *which party* and how much about *which person*, and whether some nominees would be stronger than others.
 
-- **G28-SPLIT — which party, or which person?** G28-SPLIT breaks the total suspense about who wins the presidency into its two natural questions and plots both in bits. **General Election Uncertainty** is "which party wins the presidency?" and **Primary Uncertainty** is "who, inside that party, is the nominee?" The two always add up to **Total Uncertainty**. When most of the total sits in the Primary line, the nominations are the big unknown; as nominees lock in, the suspense shifts to the party question.
+- **G28-SPLIT: Party vs. Person?** G28-SPLIT breaks the total suspense about who wins the presidency into its two natural questions and plots both in bits. 
+    - **General Election Uncertainty** is "which party wins the presidency?" 
+    - **Primary Uncertainty** is "who, inside that party, is the nominee?" 
+    - **Total Uncertainty** is the sum of the two. When most of the total sits in the Primary line, the nominations are the big unknown; as nominees lock in, the suspense shifts to the party question.
 
-- **G28-PARTY — how close is the general election to a 50/50 toss-up?** This is *toss-up-ness*, the headline number on the tab. It keeps only one question — Democrat or Republican? — and scores it from **0 to 1: 1.00 is a dead-even 50/50 and 0.00 means one party is a lock.** **It is not Total Uncertainty.** Total Uncertainty also carries the who-is-the-nominee question, so it runs to several bits while toss-up-ness can never exceed 1. Toss-up-ness is the General Election Uncertainty line of G28-SPLIT stripped of everyone who is neither a Democrat nor a Republican (the unlisted residual included). It is a competitiveness meter, not a direction indicator: a 64%-to-36% lead still reads 0.94, because a race that lopsided remains almost a coin flip in terms of suspense. For who is ahead, use the **Dem / Rep two-party share** shown beside it.
+- **G28-PARTY: how close is the general election to a 50/50 toss-up?** This is *toss-up-ness*, the headline number on the tab. It keeps only one question, "Democrat or Republican?" and **scores it from 0 to 1**: 1.00 is a dead-even 50/50 and 0.00 means one party is a lock. **It is not Total Uncertainty.** Total Uncertainty also carries the who-is-the-nominee question, so it runs to several bits while toss-up-ness can never exceed 1. Toss-up-ness is the General Election Uncertainty line of G28-SPLIT stripped of everyone who is neither a Democrat nor a Republican (the unlisted residual included). It is a competitiveness meter, not a direction indicator: a 64%-to-36% lead still reads 0.94, because a race that lopsided remains almost a coin flip in terms of suspense. For who is ahead, use the **Dem / Rep two-party share** shown beside it.
 
-- **ELECT-KL — do the primary and general-election markets rank a party's candidates differently?** For each party, ELECT-KL compares how the party's primary market rates its candidates with how the general-election market rates the same people. If every candidate were seen as equally electable, the two rankings would match and the reading would be **0**. Anything higher means the market expects some candidates to do better in the general election than others — an *electability gap*. Readings are small (hundredths of a bit), so compare the two parties and watch the trend. On the chart, **GOP** and **Dem** are the two parties and **Combined** blends them, weighted by each party's chance of winning the presidency. The table underneath shows the idea candidate by candidate: **Wins if nominated** is the implied chance of winning the presidency *if* nominated.
+- **ELECT-KL: do the primary and general-election markets rank a party's candidates differently?** For each party, ELECT-KL compares how the party's primary market rates its candidates with how the general-election market rates the same people. If every candidate were seen as equally electable, the two rankings would match and the reading would be **0**. Anything higher means the market expects some candidates to do better in the general election than others - therefore, an implied *electability gap*. Readings are small (hundredths of a bit), so don't take point observations too seriously. On the chart, **GOP** and **Dem** are the two parties and **Combined** blends them, weighted by each party's chance of winning the presidency. The table underneath shows the idea candidate by candidate: **Wins if nominated** is the implied chance of winning the presidency *if* nominated.
 
-- **TEMPO-ALL — which race is repricing fastest?** TEMPO-ALL, the Weighted Repricing Rate, puts the 30-day information tempo of all three races on one chart — **Democratic primary**, **Republican primary** and **General election** — each scored against its own schedule.
+- **TEMPO-ALL: which race is repricing fastest?** TEMPO-ALL, the Weighted Repricing Rate, puts the 30-day information tempo of all three races on one chart. **Democratic primary**, **Republican primary** and **General election** are all scored against their own schedules.
 
-- **The other readouts on this tab.** **Party Share of Total** is the share of the total suspense that is about which party rather than which candidate, and **Primary Uncertainty** is the rest. **Combined Electability Divergence** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
+- **Other NBs on this tab.** **Party Share of Total** is the share of the total suspense that is about which party rather than which candidate, and **Primary Uncertainty** is the rest. **Combined Electability Divergence** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
 """
         )
         _about_h4("Standoff readings: Vance & Rubio tab")
         st.markdown(
             r"""
-The **Vance & Rubio Standoff** tab answers four questions about two separate yes-or-no contracts — *will J.D. Vance announce a 2028 Republican presidential campaign, and will Marco Rubio?* — namely the odds that Vance runs and Rubio doesn't, that Rubio runs and Vance doesn't, that both run, and that neither does. Each contract's own price gives one candidate's odds directly. The hard part is that the two prices do not, on their own, say how the two decisions hang together.
+The **Vance & Rubio Standoff** tab answers four questions about two separate yes-or-no contracts:
+1. *Will J.D. Vance announce a 2028 Republican presidential campaign,* and 
+2. *Will Marco Rubio?*
+We have subsequent conditional odds that Vance runs and Rubio doesn't, that Rubio runs and Vance doesn't, that both run, and that neither does. Each contract's own price gives one candidate's odds directly. The hard part is that the two prices do not, on their own, say how the two decisions hang together.
 
-- **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *Intraday* when today's trading is included). The line under the chart's readout repeats all four as independence would give them.
+- **The four answer cards** are the four outcomes, each with a 90% interval and its change since the last completed day's close (labelled *"intraday"* when today's trading is included). The line under the chart's readout repeats all four as independence would give them.
 
 The chart underneath has four views, chosen from its dropdown; in every one, a dashed extension carries the last completed day to the latest live reading.
 
-- **VRS-OUTCOMES — what are the four odds, and how have they moved?** The default view, and the tab's headline as a history: all four answers — *Vance only, Rubio only, both run, neither runs* — as four lines in percent, each wrapped in its 90% interval. Each day's point combines that day's two prices with the link between them as measured up to that day, and the four always add to 100%. **Read it for movement: lines crossing mean probability is shifting between outcomes, and narrowing bands mean the answers are firming up as history accrues.** The bars along the bottom are money traded, weighted the same way as on every other tab.
+- **VRS-OUTCOMES: what are the four odds, and how have they moved?** The default view, and the tab's headline as a history: all four answers — *Vance only, Rubio only, both run, neither runs*, as four lines in percent (nb: each estimate is wrapped in its 90% semi-transparent interval range, but these are very tight and hard to read, even in LOG view). Each day's point combines that day's two prices with the link between them as measured up to that day, and the four always add to 100%. 
 
-- **VRS-BOTH — what are the odds both run, and does the link between the two decisions matter?** The "both run" answer on its own, with its 90% interval. The two references show what the link is worth. The pale line is the odds **if the two decisions were unlinked**: simply Vance's odds × Rubio's odds. The shaded band is every value the two prices alone could be consistent with, from one decision ruling the other out to the two moving in lockstep. **Where the navy estimate hugs the pale line, the link barely matters; the further it sits toward the top or bottom of the band, the more the market is pricing the two decisions as helping or hurting each other.**
+- **VRS-BOTH: what are the odds both run, and does the link between the two decisions matter?** The "both run" answer on its own, with its 90% interval. The two references show what the link is worth. The red line is the odds **if the two decisions were unlinked**: simply Vance's odds × Rubio's odds, drawn just under the navy estimate, so wherever the two agree it shows as a red edge on either side of the navy line. The shaded band is every value the two prices alone could be consistent with, from one decision ruling the other out to the two moving in lockstep. **Where the navy estimate hugs the red line, any observed link (causal or not) is minimal. The further it sits toward the top or bottom of the band, the more the market is pricing the two decisions as helping or hurting each other.**
 
-- **VRS-FIELD — are the two decisions linked, and is their link typical?** The navy line is the **link** (labelled *dependence ρ* elsewhere on the tab): how much the two odds move together from day to day. **It is an ordinary correlation, measured on the two contracts' daily price moves, and it runs from −1 to +1 — a negative link counts exactly as much as a positive one.** **+1** means they always move the same way (one getting in always comes with the other getting in), **−1** that they always move opposite ways (one getting in always comes with the other sitting out), and **0** that a move in one tells you nothing about the other. The shaded band is the link's 90% interval and the dotted line marks 0. **A band straddling the dotted line means the history so far cannot tell the link from no link at all.** The dashed green line is the **GOP field mean**, the same kind of link averaged over every other pair of candidates in the "who will run?" event whom the market still treats as undecided: **if the navy line tracks it, the market is pricing Vance and Rubio like any other pair.**
+- **VRS-FIELD: are the two decisions linked, and is their link typical?** The navy line is the **link** (labelled *dependence ρ* elsewhere on the tab): how much the two odds move together from day to day. **It is an ordinary correlation, measured on the two contracts' daily price moves, and it runs from −1 to +1. So a negative relationship counts exactly as much informationally as a positive one.** **+1** means they always move the same way (one getting in always comes with the other getting in), **−1** that they always move opposite ways (one getting in always comes with the other sitting out), and **0** that a move in one tells you nothing about the other. The shaded band is the link's 90% interval and the dotted line marks 0. **A band straddling the dotted line means the history so far cannot tell the link from no link at all.** The dashed green line is the **GOP field mean**, the same kind of link averaged over every other pair of candidates in the "who will run?" event whom the market still treats as undecided: **if the navy line tracks it, the market is pricing Vance and Rubio like any other pair.**
 
-- **VRS-RUN — where do the two odds come from?** The inputs: the two contracts' own prices — the odds that Vance runs and that Rubio runs, in percent — taken straight from the market with nothing to devig, because more than one candidate can run. A short vertical tick marks the closing bid and ask on the days both exist. **Everything else on the tab is built from these two lines and ρ.** It is also the only view that reaches back to the pair's first day of trading: the four answers need 180 days of history before they exist.
+- **VRS-RUN: where do the two odds come from?** The inputs: the two contracts' own prices, the odds that Vance runs and that Rubio runs, in percent, taken straight from the market with nothing to devig, because more than one candidate can run. A short vertical tick marks the closing bid and ask on the days both exist. **Everything else on the tab is built from these two lines and ρ.** It is also the only view that reaches back to the pair's first day of trading: the four answers need 180 days of history before they exist.
 
-The rest of the tab stays the same in every view.
+Other NBs and snapshots on this tab:
 
 - **The 2×2 today** draws the four outcomes as areas that add up to 100%: the left column is Vance running, with a width equal to his odds, and the bottom part is Rubio running.
 
-- **What dependence could do** plots each answer for every possible link, ρ from −1 to +1 — a standoff (negative) just as much as lockstep (positive). Where the curves are flat around the estimate, the answers do not hinge on it.
+- **What dependence could do** plots each answer for every possible link, ρ from −1 to +1, so a standoff (negative) just as much as lockstep (positive). Where the curves are flat around the estimate, the answers do not hinge on it.
 
 - **Is this pair special?** compares the Vance–Rubio dependence with the dependence between every other pair of contracts in the same Kalshi event — the field mean behind VRS-FIELD, shown pair by pair. A pair in the middle of the pack is being priced like any other two candidates.
 
-- **The robustness table** recomputes P(both run) under every other reasonable way of measuring dependence — longer horizons, synchronized trading days, the price scale, the field average. If the rows agree, the answer does not rest on one method.
+- **The robustness table** recomputes P(both run) under every other reasonable way of measuring dependence - longer horizons, synchronized trading days, the price scale, the field average. If the rows agree, the answer does not rest on one method.
 
 - **Mutual information** is a separate readout that feeds nothing in the answers: how many bits learning one decision tells you about the other, 0 when there is no link. The answers use the correlation ρ, not this number. **P(Rubio runs | Vance runs)** and **P(Rubio runs | Vance doesn't)** are the conditionals behind ρ.
 
 - **The remaining readouts.** **P(both) 52-Week High / Low** are that answer's extremes over the past year, **Joint history** is the number of daily moves behind ρ, and **Days to Jan 1, 2028** counts down to the contracts' deadline.
 """
         )
-        _about_h4("Reading the quote strip and readout")
+        _about_h4("Other / Final NBs")
         st.markdown(
             r"""
 - **Last Price** is the latest value of E: live through the most recent trade when today's hours are in, otherwise the last completed day's close. **1D Change** compares it with the prior completed day's close (it is labelled *Intraday Change* when live hours are included). **Open** is that prior close carried into midnight, and **High** and **Low** are the day's extremes of the hourly E series.
@@ -1887,7 +1897,7 @@ The rest of the tab stays the same in every view.
 
 - **Entropy (bits), ¹D and ²D** are the raw numbers behind E and V: the bit count, its "equally matched candidates" equivalent (¹D), and V's "candidates with a real chance" equivalent (²D).
 
-- **Information pace** shows the two speeds behind Tempo — the even pace (implied) and the recent actual pace (realized), in bits per day — with the days left until the market resolves.
+- **Information pace** shows the two speeds behind the "Tempo" concept: the even pace (implied) and the recent actual pace (realized), in bits per day, with the days left until the market resolves.
 
 - **Volume** is money actually at risk, not raw trade size. Each contract is weighted by the price of its less likely side, so a 1¢ longshot counts for about a cent and a 50¢ toss-up for about fifty cents. That keeps floods of cheap longshot trading from drowning out the genuine two-way markets.
 """
@@ -1900,7 +1910,7 @@ The rest of the tab stays the same in every view.
         _about_h4("1. From trades to a closed probability field")
         st.markdown(
             r"""
-Every index is a function of one object: a probability distribution $\hat p_t$ over the candidates in a race, one per completed New York calendar day (and per UTC hour for the intraday series).
+Every index is a function of one object: a probability distribution $\hat p_t$ over the candidates in a race, one per completed ET calendar day (and per UTC hour for the intraday series).
 
 - *Denoised closing price.* Kalshi's last trade alternates between a buy at the ask (`taker_side = "yes"`) and a sell at the bid (`taker_side = "no"`), so raw close-to-close changes are dominated by bid–ask bounce. For each candidate we instead use the midpoint of the last YES-taker and last NO-taker prints in the closing window (the hour before the candidate's last trade of the day), whenever both exist with a non-crossed spread no wider than $\max(0.05,\,p/2)$; otherwise the window's VWAP. Prices are forward-filled after first trade and non-positive prices are treated as untraded.
 
@@ -2052,7 +2062,7 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 - *Reading.* $\hat\rho>0$: the market moves the two decisions together; $\hat\rho<0$: a standoff. Mutual information $I(A;B)$ and the conditionals $P(B\mid A)$, $P(B\mid A^c)$ come off the same table. These are thin markets (about three prints a day between the pair; closes are carried forward on untraded days), so dependence is the least precise ingredient on the page — the sensitivity chart gives every answer for any $\hat\rho\in[-1,1]$.
 """
         )
-        _about_h4("6. Display fields")
+        _about_h4("6. Final NBs, Display fields")
         st.markdown(
             r"""
 - *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines toss-up-ness ($H_2$) with its 1-day change.
