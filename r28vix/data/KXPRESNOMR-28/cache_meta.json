@@ -1,6 +1,7 @@
 {
-  "n_trades_total": 200083,
+  "n_trades_total": 202576,
   "candidates_seen": [
+    "Anna Paulina Luna",
     "Ben Shapiro",
     "Brandon Gill",
     "Brian Kemp",
@@ -42,6 +43,7 @@
     "Marjorie Taylor Greene",
     "Matt Gaetz",
     "Mehmet Oz",
+    "Michael Flynn",
     "Mike Johnson",
     "Mike Pence",
     "Mike Pompeo",
@@ -70,6 +72,7 @@
     "Wesley Hunt"
   ],
   "traded_tickers": [
+    "KXPRESNOMR-28-ALUN",
     "KXPRESNOMR-28-BD",
     "KXPRESNOMR-28-BGIL",
     "KXPRESNOMR-28-BK",
@@ -107,6 +110,7 @@
     "KXPRESNOMR-28-LHOG",
     "KXPRESNOMR-28-LTRU",
     "KXPRESNOMR-28-LZEL",
+    "KXPRESNOMR-28-MFLY",
     "KXPRESNOMR-28-MG",
     "KXPRESNOMR-28-MJOH",
     "KXPRESNOMR-28-MOZ",

@@ -3,5 +3,5 @@
   "title": "Who will run for the Republican presidential nomination in 2028?",
   "rule_template": "If {candidate} announces a presidential campaign to contest the presidential nomination of the Republican party for the 2028 U.S. presidential election after Issuance and before Jan 1, 2028 (ET), then the market resolves to Yes.",
   "close_time": "2028-01-01T15:00:00Z",
-  "n_markets": 51
+  "n_markets": 53
 }
