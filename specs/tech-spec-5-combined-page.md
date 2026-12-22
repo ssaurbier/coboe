@@ -42,7 +42,9 @@ implementation, D15).
 
 The family strip compensates for tabs hiding the other views: every index's
 last value + daily change is always on screen, colored up/down like the
-quote rows.
+quote rows. Three equal cards share one row at the page width — each card is
+two lines (name · last · change, then the race), since on a single
+unwrappable line a card needs ~420px and the third dropped to a second row.
 
 ### The legend is the set of switches
 
@@ -138,3 +140,7 @@ nomination.
    index's daily change.
 5. The Standoff tab's end-labels are unchanged by the shared tag layout.
 6. Works identically on Streamlit Community Cloud (only repo-relative paths).
+
+Criteria 2 and 3, and the no-overlap value tags, are checked headlessly by
+`tests/test_dashboard.py` (Streamlit's `AppTest`, by widget key; CI runs it
+on every pull request and push to `main`). The rest need a browser.

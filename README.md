@@ -61,7 +61,9 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 ├── standoff/data/             ← VRS outputs + the run event's full tick cache
 │                                 and contract metadata (committed, <2 MB)
 ├── specs/                     ← PRD companions: tech specs + decision tree
+├── tests/                     ← headless check of the page (what CI runs)
 ├── .github/workflows/daily-update.yml  ← daily refresh cron
+├── .github/workflows/test-app.yml      ← runs tests/ on PRs and pushes to main
 └── d28vix/2028presidential.ipynb ← the original research notebook (source of
                                     the model; parity-tested against)
 ```
@@ -72,10 +74,19 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 .venv/bin/streamlit run app/coboe_dashboard.py     # the combined page
+.venv/bin/python -m tests.test_dashboard            # headless check of the page (≈5 s)
 .venv/bin/python -m pipeline.selfcheck              # sanity checks, all markets
 .venv/bin/python -m pipeline.update                 # manual data refresh
 .venv/bin/python -m pipeline.standoff --offline     # rebuild VRS from its committed cache
 ```
+
+The page reruns by itself whenever a source file changes (`runOnSave` in
+`app/.streamlit/config.toml`) — edit, save, and the open browser tab follows,
+with no reload and no "Rerun" prompt (the skin hides Streamlit's toolbar).
+`tests/test_dashboard.py` needs only the app's own requirements: it runs the
+real page through Streamlit's `AppTest` and walks the Volatility Indices tab's
+controls, and CI (`.github/workflows/test-app.yml`) runs it on every pull
+request and on every push to `main`.
 
 Rebuild a market from scratch (full-history API pull, ~10–40 min, resumable):
 
