@@ -4,8 +4,8 @@ One page. The three CoBOE volatility indices — D28VIX (2028 Democratic
 presidential primary), R28VIX (2028 Republican presidential primary), and
 G28VIX (next presidential election) — share one tab and one chart: the same
 reading for every race at once, under one set of controls, with the legend
-switching each index on or off. Beside it: Cross-Market (X28) and Vance–Rubio
-Standoff (VRS) tabs, and About. A family strip showing every index's last
+switching each index on or off. Beside it: Cross-Market (X28), Candidate
+Entropy (CE) and Vance–Rubio Standoff (VRS) tabs, and About. A family strip showing every index's last
 value + daily change sits above them all. The chart tab is a full panel:
 quote table, interactive chart with volume bars, readout table, and fine
 print.
@@ -21,6 +21,7 @@ specs/tech-spec-4-deployment.md).
 """
 from __future__ import annotations
 
+import colorsys
 import json
 import math
 import pathlib
@@ -55,8 +56,8 @@ def _reload_pipeline_if_changed() -> None:
 
 
 _reload_pipeline_if_changed()
-from pipeline.config import (CROSSMARKET_PATHS, MARKETS,  # noqa: E402
-                             STANDOFF_PATHS, TZ)
+from pipeline.config import (CANDIDATE_PATHS, CROSSMARKET_PATHS,  # noqa: E402
+                             MARKETS, STANDOFF_PATHS, TZ)
 
 # ── CoBOE brand palette (lifted from cboe.com, computed styles) ────────────
 NAVY = "#172142"
@@ -139,6 +140,28 @@ def load_standoff():
     if df.index.tz is not None:
         df.index = df.index.tz_convert(TZ).normalize().tz_localize(None)
     return df, pairs, sens, stats
+
+
+@st.cache_data(ttl="1h")
+def load_candidate():
+    """The Candidate Entropy tables — each reading as a wide daily frame (one
+    column per candidate), the suspense every candidate carries per race, the
+    pair ρ̂ over time, the window estimates (ρ̂, partial ρ̂, R²) and the stats
+    — or None if not yet built."""
+    if any(not path.exists() for path in CANDIDATE_PATHS.values()):
+        return None
+    daily = pd.read_parquet(CANDIDATE_PATHS["daily"])
+    if daily.index.tz is not None:
+        daily.index = daily.index.tz_convert(TZ).tz_localize(None)
+    wide = {c: daily.pivot(columns="candidate", values=c) for c in
+            ("p_nom", "p_pres", "q", "bits_nom", "bits_gn", "bits_pres",
+             "carried_nom", "carried_pres")}
+    share, rho = pd.read_parquet(CANDIDATE_PATHS["share"]), pd.read_parquet(CANDIDATE_PATHS["rho"])
+    dep, one = pd.read_parquet(CANDIDATE_PATHS["dep"]), pd.read_parquet(CANDIDATE_PATHS["one"])
+    stats = json.loads(CANDIDATE_PATHS["stats"].read_text())
+    party = daily.drop_duplicates("candidate").set_index("candidate")["party"].to_dict()
+    return {"wide": wide, "share": share, "rho": rho, "dep": dep, "one": one,
+            "stats": stats, "party": party}
 
 
 # ── chart readings, shared by every index ────────────────────────────────────
@@ -532,6 +555,38 @@ div[data-testid="stHorizontalBlock"]:has([class*="st-key-scale_"]) > div[data-te
     align-items: flex-end;
 }
 .chart-legend .lg { white-space: nowrap; }
+/* ── candidate tab: bit bars, board and readout tables ────────────────── */
+.lg-sq { width: 10px; height: 10px; display: inline-block; flex: none; }
+.ce-tbl { font-size: 12px; }
+.ce-tbl th { font-size: 11px; padding: 5px 5px 4px; }
+.ce-tbl td { padding: 4px 5px; }
+.bitbar {
+    display: inline-block; width: 62px; height: 10px; margin-right: 6px;
+    vertical-align: middle; border-radius: 2px; overflow: hidden;
+    background: #e9ebf0; line-height: 0; white-space: nowrap;
+}
+.bitbar i { display: inline-block; height: 10px; vertical-align: top; }
+.bitbar i.nom { background: BLUE_X; }
+.bitbar i.gen { background: #9DBCF5; }
+.bitbar i.thin { background: #c9cdd6; }
+.ce-tbl td.bar { text-align: left; }
+.ce-tbl td.bar b { font-weight: 600; color: NAVYTEXT_X; }
+.ce-tbl td.l { white-space: normal; min-width: 104px; }
+.ce-tbl td.bar, .ce-tbl td.num { white-space: nowrap; }
+.ce-tbl td.l .sw {
+    display: inline-block; width: 10px; height: 10px; border-radius: 2px;
+    margin-right: 8px;
+}
+.ce-tbl .thin-t { color: #8d93a3; font-size: 11px; font-style: italic; }
+.ce-tbl td.chg.up, .ce-readout .up { color: GREEN_X; }
+.ce-tbl td.chg.down, .ce-readout .down { color: REDTEXT_X; }
+/* a selected candidate's chip, in the same ink as a selected pill */
+[data-testid="stMultiSelectTagsContainer"] > span > span { background: INK_X !important; }
+[data-testid="stMultiSelectTagsContainer"] > span > span span { background: transparent !important; }
+[data-testid="stMultiSelectTagsContainer"] > span > span svg { fill: #fff !important; }
+.ce-readout { max-width: 900px; }
+.ce-readout th { font-size: 12.5px; }
+.ce-readout td:first-child { color: #6b7280; }
 """
 
 st.markdown(
@@ -1959,6 +2014,765 @@ candidate. Nothing here is investment advice.
     )
 
 
+# ── Candidate Entropy panel (each candidate's bits, and who moves with whom) ──
+CE_ZOOMS = ["3m", "6m", "1y", "All"]
+CE_VIEWS = {
+    "CE-PATH · a candidate's bits over time": "path",
+    "CE-SHARE · the race's suspense, split by candidate": "share",
+    "CE-DEP · who moves with whom": "dep",
+    "CE-ONE · what moves a candidate": "one",
+}
+# reading → (daily column, plot scale, suffix, decimals, dotted reference line)
+CE_READINGS = {
+    "PRES · bits to the presidency": ("bits_pres", 1.0, " b", 2, (1.0, "1 b · an even two-way race")),
+    "NOM · bits to the nomination": ("bits_nom", 1.0, " b", 2, (1.0, "1 b · an even two-way race")),
+    "GEN|NOM · bits to the general, if nominated": ("bits_gn", 1.0, " b", 2, (1.0, "1 b · an even two-way race")),
+    "CARRIED · suspense carried (presidency)": ("carried_pres", 1.0, " b", 3, None),
+    "CARRIED-NOM · suspense carried (nomination)": ("carried_nom", 1.0, " b", 3, None),
+    "P(pres) · odds of the presidency": ("p_pres", 100.0, "%", 1, (50.0, "50% · a coin flip")),
+    "P(nom) · odds of the nomination": ("p_nom", 100.0, "%", 1, (50.0, "50% · a coin flip")),
+    "P(pres | nom) · odds of the general, if nominated": ("q", 100.0, "%", 1, (50.0, "50% · a coin flip")),
+}
+CE_GROUPS = {"D": "Democratic primary", "R": "Republican primary", "G": "General election",
+             "X": "Across parties"}
+CE_GROUP_SHORT = {"D": "Dem primary", "R": "GOP primary", "G": "General election", "X": "Across parties"}
+CE_RACE_KEY = {"D": "d28vix", "R": "r28vix", "G": "g28vix"}
+CE_MAX_CANDS = 16                    # CE-PATH's candidate list is capped here
+CE_TAG_MAX = 6                       # … and value tags are shown up to here
+CE_REST, CE_OTHER = "__rest__", "__other__"
+CE_REST_LABEL, CE_OTHER_LABEL = "Everyone else on the board", "Unlisted"
+CE_REST_COLOR, CE_OTHER_COLOR = "#9aa3b2", "#d5d9e0"
+
+
+def _shades(hex_color: str, n: int) -> list[str]:
+    """n line colours in one hue family (a party's), the given colour first.
+
+    Lightness walks a low-discrepancy sequence over two bands that stay legible
+    on white (skipping the brand colour's own), with a three-way hue and
+    saturation cycle on top, so the first few sit far apart and later ones
+    fill in between.
+    """
+    h0 = colorsys.rgb_to_hls(*(int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5)))[0]
+    out = [hex_color]
+    for i in range(1, n):
+        f = (i * 0.6180339887498949) % 1.0
+        l = 0.26 + 0.16 * f / 0.5 if f < 0.5 else 0.53 + 0.13 * (f - 0.5) / 0.5
+        h = (h0 + (-0.06, 0.06, -0.12)[i % 3]) % 1.0
+        s = (0.78, 0.62, 0.70)[i % 3]
+        out.append("#%02x%02x%02x" % tuple(int(round(255.0 * v))
+                                           for v in colorsys.hls_to_rgb(h, l, s)))
+    return out
+
+
+def _ink_for(hex_color: str) -> str:
+    """Text colour for a tag on this background: white on dark, navy on light."""
+    r, g, b = (int(hex_color[i:i + 2], 16) / 255.0 for i in (1, 3, 5))
+    return "#fff" if 0.299 * r + 0.587 * g + 0.114 * b < 0.6 else NAVY
+
+
+def _ce_short(name: str) -> str:
+    """'Gavin Newsom' → 'Newsom'; 'Donald J. Trump Jr.' → 'Trump Jr.'."""
+    parts = name.split()
+    return (" ".join(parts[-2:]) if len(parts) > 1 and parts[-1] in {"Jr.", "Sr.", "II", "III", "IV"}
+            else parts[-1])
+
+
+def _ce_pair_label(a: str, b: str) -> str:
+    return f"{_ce_short(a)} × {_ce_short(b)}"
+
+
+def _ce_time_axes(fig: go.Figure, x0, x1, height: int = 470, wm_y: float = 0.93,
+                  wm_color: str = "#DEDEDE") -> None:
+    """The chart tab's date axis, range slider and canvas, for a CE time chart."""
+    fig.update_xaxes(
+        range=[x0, x1],
+        showgrid=False, linecolor="#ccc", tickfont=dict(size=11, color="#666"),
+        tickformatstops=[
+            dict(dtickrange=[None, 172800000], value="%H:%M"),
+            dict(dtickrange=[172800000, 7776000000], value="%b %d"),
+            dict(dtickrange=[7776000000, 31536000000000], value="%b %Y"),
+            dict(dtickrange=[31536000000000, None], value="%Y"),
+        ],
+        rangeslider=dict(visible=True, bgcolor=SLIDER_BG, bordercolor=SLIDER_BORDER, thickness=0.085),
+    )
+    fig.add_annotation(
+        x=0.985, xref="paper", y=wm_y, yref="paper", text="CoBOE", showarrow=False,
+        font=dict(size=34, color=wm_color, family="Source Sans 3, sans-serif"), xanchor="right",
+    )
+    fig.update_layout(
+        height=height, margin=dict(l=10, r=10, t=10, b=10),
+        paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="x unified", bargap=0, showlegend=False,
+        dragmode="zoom",
+    )
+
+
+def _ce_vol_bars(fig: go.Figure, vol_s: pd.Series, hover: str, opacity: float = 0.4) -> None:
+    fig.add_bar(
+        x=vol_s.index, y=vol_s.values, name="Volume ($)",
+        marker_color=VOL_BAR, marker_opacity=opacity, width=86400 * 1000 * 0.62, yaxis="y2",
+        hovertemplate=hover,
+    )
+
+
+def _ce_path_chart(W: dict, cands: list[str], colors: dict, col: str, scale: float, suffix: str,
+                   dec: int, ref, start, x1, vol_s: pd.Series, log_scale: bool
+                   ) -> tuple[go.Figure, list[tuple[str, pd.Series]]]:
+    """CE-PATH: one line per candidate. Returns (figure, plotted series)."""
+    fig = go.Figure()
+    _ce_vol_bars(fig, vol_s.loc[vol_s.index >= start], "Pooled $%{y:,.0f} traded<extra></extra>")
+    series: list[tuple[str, pd.Series]] = []
+    for c in cands:
+        if c not in W[col].columns:
+            continue
+        s = W[col][c].dropna()
+        s = s.loc[s.index >= start]
+        if s.empty:
+            continue
+        fig.add_scatter(
+            x=s.index, y=scale * s.values, name=c, mode="lines",
+            connectgaps=col != "q",               # an unpublished odds is a gap, not a bridge
+            line=dict(color=colors[c], width=2.0),
+            hovertemplate=f"{c}: %{{y:.{dec}f}}{suffix}<extra></extra>",
+        )
+        series.append((c, s))
+
+    vals = pd.concat([scale * s for _, s in series]) if series else pd.Series(dtype=float)
+    zero_based = not col.startswith("bits")       # odds and carried suspense start at zero
+    vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
+    log_bounds = None
+    y1_extra, y2_extra = {}, {"range": [0, vol_cap * 4.5]}
+    pos_ok = bool(len(vals)) and bool((vals > 0).all())
+    if log_scale and pos_ok:
+        y1_extra, y2_extra, l_lo, l_hi = _log_axis([scale * s for _, s in series], vol_s)
+        log_bounds = (l_lo, l_hi)
+    else:
+        vmin, vmax = (float(vals.min()), float(vals.max())) if len(vals) else (0.0, 1.0)
+        span = max(vmax - vmin, 10.0 if suffix == "%" else 0.5)
+        if zero_based:
+            y_lo, y_hi = 0.0, max(vmax * 1.18, 50.0 if suffix == "%" else 0.1)
+        else:                                      # bits: fitted, with headroom for the tags
+            y_lo, y_hi = vmin - 0.05 * span, vmax + 0.16 * span
+        y1_extra = {"range": [y_lo, y_hi]}
+    if ref is not None:
+        _ref_line(fig, ref[0], ref[1], log_bounds)
+
+    # value tags: a 1-D layout in plot pixels so no two tags overlap
+    PLOT_PX = 350.0
+
+    def up_px(v: float) -> float:
+        if log_bounds:
+            return (np.log10(v) - log_bounds[0]) / (log_bounds[1] - log_bounds[0]) * PLOT_PX
+        return (v - y1_extra["range"][0]) / (y1_extra["range"][1] - y1_extra["range"][0]) * PLOT_PX
+
+    if 0 < len(series) <= CE_TAG_MAX:
+        tags = [(s.index[-1], scale * float(s.iloc[-1]), colors[c],
+                 f"{scale * float(s.iloc[-1]):.{dec}f}{suffix}")
+                for c, s in series if np.isfinite(s.iloc[-1])]
+        for (tx, _, color, txt), yp in zip(tags, _spread_tags([up_px(t[1]) for t in tags])):
+            fig.add_annotation(x=tx, y=yp, xref="x", yref="paper", text=txt, showarrow=False,
+                               bgcolor=color, font=dict(color=_ink_for(color), size=10.5), borderpad=3,
+                               xanchor="right", yanchor="middle", xshift=-14)
+    _ce_time_axes(fig, start, x1)
+    fig.update_layout(
+        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, tickfont=dict(size=11, color="#666"),
+                   ticklabelposition="inside", type="log" if log_bounds else "linear", **y1_extra),
+        yaxis2=dict(overlaying="y", side="left", showgrid=False, showline=False, showticklabels=False,
+                    type="log" if log_bounds else "linear", **y2_extra),
+    )
+    return fig, series
+
+
+def _ce_share_chart(C: dict, race: str, race_name: str, colors: dict, start, x1,
+                    vol_s: pd.Series) -> tuple[go.Figure, pd.DataFrame]:
+    """CE-SHARE: the race's suspense as stacked areas of what each candidate
+    carries; the top edge is the race's entropy. Returns (figure, the slice)."""
+    sh = C["share"]
+    cols = [c for c in sh.columns if c.startswith(race + "|")]
+    sub = sh.loc[sh.index >= start, cols]
+    fig = go.Figure()
+    _ce_vol_bars(fig, vol_s.loc[vol_s.index >= start], f"{race_name} $%{{y:,.0f}} traded<extra></extra>", 0.3)
+    for c in cols:
+        name = c.split("|", 1)[1]
+        label = {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(name, name)
+        color = {CE_REST: CE_REST_COLOR, CE_OTHER: CE_OTHER_COLOR}.get(name, colors.get(name, "#666"))
+        fig.add_scatter(
+            x=sub.index, y=sub[c].values, name=label, mode="lines", stackgroup="carried",
+            line=dict(width=0.6, color="#fff"), fillcolor=color,
+            hovertemplate=f"{label}: %{{y:.3f}} b<extra></extra>",
+        )
+    total = sub.sum(axis=1)
+    fig.add_scatter(
+        x=total.index, y=total.values, name="Race suspense", mode="lines",
+        line=dict(color=NAVY, width=2.0), hovertemplate="Race suspense %{y:.3f} b<extra></extra>",
+    )
+    top = float(total.max()) if len(total) else 1.0
+    if len(total) and np.isfinite(total.iloc[-1]):
+        fig.add_annotation(x=total.index[-1], y=0.985, xref="x", yref="paper",
+                           text=f"{float(total.iloc[-1]):.2f} b", showarrow=False, bgcolor=NAVY,
+                           font=dict(color="#fff", size=10.5), borderpad=3, xanchor="right",
+                           yanchor="top", xshift=-14)
+    # the wordmark sits inside the grey cap (it would meet the tag at the top right)
+    _ce_time_axes(fig, start, x1, wm_y=0.80, wm_color="rgba(255,255,255,0.42)")
+    fig.update_layout(
+        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, range=[0, top * 1.1],
+                   tickfont=dict(size=11, color="#666"), ticklabelposition="inside",
+                   title=dict(text="suspense carried, bits", font=dict(size=11, color="#666"))),
+        yaxis2=dict(overlaying="y", side="left", showgrid=False, showline=False, showticklabels=False,
+                    range=[0, max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0) * 4.5]),
+    )
+    return fig, sub
+
+
+def _ce_mix(v: float, end: str) -> str:
+    """The diverging scale's fill at ρ = v: white at 0, the end colour at ±1."""
+    t = abs(v)
+    return "#%02x%02x%02x" % tuple(int(round(int(end[i:i + 2], 16) * t + 255.0 * (1.0 - t)))
+                                   for i in (1, 3, 5))
+
+
+def _ce_dep_heat(rows_c: list[str], cols_c: list[str], lookup: dict, square: bool,
+                 partial: bool, conf: int) -> go.Figure:
+    """CE-DEP's heatmap: ρ̂ for every pair in the group (a lower triangle within
+    a race, the full Dem × GOP grid across parties). Cells the data cannot tell
+    from zero are drawn washed out."""
+    n_r, n_c = len(rows_c), len(cols_c)
+    xs, ys = [_ce_short(c) for c in cols_c], [_ce_short(c) for c in rows_c]
+    z = np.full((n_r, n_c), np.nan)
+    flat = np.full((n_r, n_c), np.nan)             # the within-noise cells, drawn faded
+    text = [[""] * n_c for _ in range(n_r)]
+    ink = [[INK] * n_c for _ in range(n_r)]
+    custom = [[None] * n_c for _ in range(n_r)]
+    for i, a in enumerate(rows_c):
+        for j, b in enumerate(cols_c):
+            if (square and i <= j) or a == b:
+                continue
+            r = lookup.get((a, b)) or lookup.get((b, a))
+            if r is None:
+                continue
+            v = r["rho_partial"] if partial else r["rho"]
+            if not np.isfinite(v):
+                continue
+            # cannot tell from zero: the interval covers it (raw), or |ρ| is under
+            # two standard errors (partial, which has no interval of its own)
+            noise = ((r["lo"] <= 0.0 <= r["hi"]) if not partial
+                     else abs(v) < 2.0 / math.sqrt(max(r["n_partial"], 1)))
+            (flat if noise else z)[i, j] = v
+            text[i][j] = f"{v:+.2f}".replace("-", "−")
+            ink[i][j] = "#9aa3b2" if noise else _ink_for(_ce_mix(v, BLUE if v >= 0 else CRIMSON))
+            custom[i][j] = [a, b, r["rho"], r["lo"], r["hi"], r["n"], r["rho_partial"], r["n_partial"]]
+    common = dict(zmin=-1.0, zmax=1.0, x=xs, y=ys)
+    hover = ("%{customdata[0]} × %{customdata[1]}<br>ρ̂ %{customdata[2]:+.3f} · " + str(conf)
+             + "% interval [%{customdata[3]:+.3f}, %{customdata[4]:+.3f}] · n = %{customdata[5]}"
+             "<br>partial ρ̂ %{customdata[6]:+.3f} (n = %{customdata[7]})<extra></extra>")
+    fig = go.Figure()
+    fig.add_heatmap(z=flat, colorscale=[[0, "#f6d6d6"], [0.5, "#fff"], [1, "#d9e4f9"]],
+                    customdata=custom, hovertemplate=hover, showscale=False, **common)
+    fig.add_heatmap(z=z, colorscale=[[0, CRIMSON], [0.5, "#fff"], [1, BLUE]], customdata=custom,
+                    hovertemplate=hover, xgap=2, ygap=2,
+                    colorbar=dict(len=0.55, thickness=10, ticklen=4, tickvals=[-1, -0.5, 0, 0.5, 1],
+                                  tickfont=dict(size=10, color="#666"), title=dict(text="ρ̂", side="top")),
+                    **common)
+    # the cell labels: a text layer, because a heatmap's own text takes one colour
+    fig.add_scatter(x=[b for _ in ys for b in xs], y=[a for a in ys for _ in xs],
+                    mode="text", text=[t for row in text for t in row],
+                    textfont=dict(size=11, color=[c for row in ink for c in row]),
+                    hoverinfo="skip", showlegend=False)
+    fig.update_xaxes(side="top", tickfont=dict(size=11, color=INK), showgrid=False, zeroline=False,
+                     ticks="", ticklen=6)
+    fig.update_yaxes(autorange="reversed", tickfont=dict(size=11, color=INK), showgrid=False,
+                     zeroline=False, ticks="", ticklen=6)
+    fig.update_layout(height=450, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="#fff",
+                      plot_bgcolor="#fff", hovermode="closest")
+    return fig
+
+
+def _ce_pair_fig(R: pd.DataFrame, g: str, a: str, b: str) -> go.Figure | None:
+    """One pair's dependence through time: the expanding ρ̂ with its Fisher-z
+    band (90%, from the paired days so far), the trailing-180-day estimate
+    dashed, and the line at zero."""
+    stem = next((f"{g}|{x}|{y}" for x, y in ((a, b), (b, a)) if f"{g}|{x}|{y}|exp" in R.columns), None)
+    if stem is None:
+        return None
+    exp = R[stem + "|exp"].dropna()
+    if exp.empty:
+        return None
+    n = R[stem + "|n"].reindex(exp.index).astype(float)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        ze = np.arctanh(exp.to_numpy())
+        se = 1.0 / np.sqrt(np.maximum(n.to_numpy() - 3.0, 1.0))
+        lo, hi = np.tanh(ze - 1.6449 * se), np.tanh(ze + 1.6449 * se)     # 90%
+    tr = R[stem + "|r180"].dropna()
+    fig = go.Figure()
+    fig.add_scatter(x=exp.index, y=hi, mode="lines", line=dict(width=0), hoverinfo="skip", showlegend=False)
+    fig.add_scatter(x=exp.index, y=lo, mode="lines", line=dict(width=0), fill="tonexty",
+                    fillcolor=_rgba(NAVY, 0.10), hoverinfo="skip", showlegend=False)
+    fig.add_scatter(x=tr.index, y=tr.values, name="Trailing 180 days", mode="lines",
+                    line=dict(color=GREEN, width=1.6, dash="dash"),
+                    hovertemplate="trailing 180d %{y:+.3f}<extra></extra>")
+    fig.add_scatter(x=exp.index, y=exp.values, name="Expanding", mode="lines",
+                    line=dict(color=NAVY, width=2.2), customdata=n.to_numpy(),
+                    hovertemplate="expanding ρ̂ %{y:+.3f} · n = %{customdata:.0f}<extra></extra>")
+    fig.add_hline(y=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    fig.add_annotation(x=exp.index[-1], y=float(exp.iloc[-1]), text=f"{float(exp.iloc[-1]):+.2f}",
+                       showarrow=False, bgcolor=NAVY, font=dict(color="#fff", size=10.5), borderpad=3,
+                       xanchor="right", yanchor="bottom", yshift=8, xshift=-14)
+    both = pd.concat([pd.Series(lo), pd.Series(hi), tr, exp])
+    lo_y = min(-0.08, float(both.min()) - 0.08)
+    hi_y = max(0.08, float(both.max()) + 0.14)
+    fig.update_xaxes(
+        range=[exp.index[0], exp.index[-1] + pd.Timedelta(days=1)],
+        showgrid=False, linecolor="#ccc", tickfont=dict(size=11, color="#666"),
+        tickformatstops=[
+            dict(dtickrange=[None, 172800000], value="%H:%M"),
+            dict(dtickrange=[172800000, 7776000000], value="%b %d"),
+            dict(dtickrange=[7776000000, 31536000000000], value="%b %Y"),
+            dict(dtickrange=[31536000000000, None], value="%Y"),
+        ],
+        rangeslider=dict(visible=True, bgcolor=SLIDER_BG, bordercolor=SLIDER_BORDER, thickness=0.085),
+    )
+    fig.update_layout(
+        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, range=[lo_y, hi_y],
+                   tickfont=dict(size=11, color="#666"), ticklabelposition="inside"),
+        height=450, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="#fff", plot_bgcolor="#fff",
+        hovermode="x unified", showlegend=False, dragmode="zoom",
+    )
+    return fig
+
+
+def _ce_one_fig(rows: list[dict]) -> go.Figure:
+    """CE-ONE's bars: every other candidate's link with the candidate, holding
+    the rest of the group fixed (partial ρ̂), the plain link marked alongside."""
+
+    def key(r: dict) -> float:
+        return r["partial"] if np.isfinite(r["partial"]) else r["rho"]
+
+    rows = sorted(rows, key=key)
+    fig = go.Figure()
+    if rows:
+        xs = [key(r) for r in rows]
+        fig.add_bar(
+            y=[r["other"] for r in rows], x=xs, orientation="h", width=0.62,
+            marker_color=[BLUE if x >= 0 else CRIMSON for x in xs],
+            text=[f"{x:+.2f}" for x in xs], textposition="outside", textfont=dict(size=11, color=INK),
+            customdata=[[r["rho"], r["lo"], r["hi"], r["n"]] for r in rows],
+            hovertemplate=("%{y}<br>partial ρ̂ %{x:+.3f} · raw ρ̂ %{customdata[0]:+.3f}"
+                           " · 90% [%{customdata[1]:+.3f}, %{customdata[2]:+.3f}] · n = %{customdata[3]}"
+                           "<extra></extra>"),
+        )
+        fig.add_scatter(
+            y=[r["other"] for r in rows], x=[r["rho"] for r in rows], mode="markers",
+            marker=dict(symbol="diamond", size=10, color="#fff", line=dict(color=INK, width=1.6)),
+            hoverinfo="skip", showlegend=False,
+        )
+    lim = max(0.5, 1.2 * max((abs(key(r)) for r in rows), default=0.0))
+    step = 0.1 if lim <= 0.55 else 0.2
+    ticks = [round(-lim + i * step, 2) for i in range(int(round(2 * lim / step)) + 1)]
+    fig.add_vline(x=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
+    fig.update_xaxes(range=[-lim, lim], tickvals=ticks, ticktext=[f"{t:+.1f}" for t in ticks],
+                     showgrid=False, zeroline=False, tickfont=dict(size=11, color="#666"),
+                     title=dict(text="ρ̂  (−1: always move opposite · +1: always move together)",
+                                font=dict(size=11, color="#666"), standoff=8))
+    fig.update_yaxes(autorange="reversed", tickfont=dict(size=11.5, color=INK), showgrid=False, zeroline=False)
+    fig.update_layout(height=110 + 36 * len(rows), margin=dict(l=10, r=10, t=10, b=10), bargap=0.25,
+                      paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="closest", showlegend=False)
+    return fig
+
+
+def _pc(x, nd: int = 1) -> str:
+    """A probability as a percentage, or a dash when it is not published."""
+    return "—" if x is None else f"{100.0 * x:.{nd}f}%"
+
+
+def _ce_board_html(board: list[dict], races: dict, q_min_p: float) -> str:
+    """The candidate board: every candidate's odds, its bits to the presidency
+    (split into nomination and general-if-nominated) and the suspense it
+    carries, one table per party."""
+
+    def table(rows: list[dict], heading: str, swatch: str) -> str:
+        body = []
+        for b in rows:
+            tot = b["bits_pres"]
+            if b["thin"] or b["bits_nom"] is None or b["bits_gn"] is None:
+                bar = ("<span class='bitbar' title='presidency "
+                       f"{tot:.2f} b &middot; nomination odds too thin to split'><i class='thin'></i></span>")
+            else:
+                wn = 100.0 * b["bits_nom"] / tot
+                bar = (f"<span class='bitbar' title='nomination {b['bits_nom']:.2f} b &middot; "
+                       f"general, if nominated {b['bits_gn']:.2f} b'>"
+                       f"<i class='nom' style='width:{wn:.1f}%'></i>"
+                       f"<i class='gen' style='width:{100.0 - wn:.1f}%'></i></span>")
+            chg = 100.0 * (b["change"] or 0.0)
+            cls = " class='chg up'" if chg > 0.05 else " class='chg down'" if chg < -0.05 else ""
+            thin = " <span class='thin-t'>thin</span>" if b["thin"] else ""
+            body.append(
+                "<tr>"
+                f"<td class='l'><span class='sw' style='background:{swatch}'></span>{b['candidate']}{thin}</td>"
+                f"<td class='num'>{_pc(b['p_nom'])}</td>"
+                f"<td class='num hi'>{_pc(b['p_pres'])}</td>"
+                f"<td class='num'>{_pc(b['q'], 0)}</td>"
+                f"<td class='bar'>{bar}<b>{tot:.2f}</b></td>"
+                f"<td class='num'>{b['carried_pres']:.3f}</td>"
+                f"<td{cls}>{chg:+.1f}</td>"
+                "</tr>")
+        return (
+            f"<div><div class='readout-title' style='font-size:14px;margin-top:0'>{heading}</div>"
+            "<table class='elect-tbl ce-tbl'>"
+            "<thead><tr><th>Candidate</th><th class='num'>Nomination<br>odds</th>"
+            "<th class='num'>Presidency<br>odds</th><th class='num'>Wins if<br>nominated</th>"
+            "<th>Bits to the<br>presidency (b)</th><th class='num'>Suspense<br>carried (b)</th>"
+            "<th class='num'>&Delta;1D<br>pres. odds</th></tr></thead>"
+            f"<tbody>{''.join(body)}</tbody></table></div>")
+
+    heads = " &nbsp;·&nbsp; ".join(
+        f"<span class='lg'><span class='lg-sq' style='background:{IX_COLORS[CE_RACE_KEY[r]]}'></span>"
+        f"{races[r]['name']} suspense {races[r]['H']:.2f} b</span>" for r in ("D", "R", "G"))
+    dem = [b for b in board if b["party"] == "Dem"]
+    gop = [b for b in board if b["party"] == "Rep"]
+    return (
+        '<div class="readout-title">The Candidate Board</div>'
+        '<div class="readout-note" style="margin-top:0;margin-bottom:8px">'
+        'every candidate priced in both a primary and the general, by presidency odds &middot; '
+        f'<span class="lg"><span class="lg-sq" style="background:{BLUE}"></span>nomination</span> '
+        '<span class="lg"><span class="lg-sq" style="background:#9DBCF5"></span>general, if nominated</span>'
+        f' &middot; <i>thin</i>: nomination odds under {100 * q_min_p:.0f}%, so no split and no '
+        f"wins-if-nominated &middot; {heads}</div>"
+        f'<div class="elect-wrap ce-board">{table(dem, "Democrats", BLUE)}{table(gop, "Republicans", CRIMSON)}</div>')
+
+
+def _ce_dep_summary(dep: pd.DataFrame, window: str) -> str:
+    """Per group, the most negative and most positive raw ρ̂ of the window."""
+    out = []
+    for g, name in CE_GROUPS.items():
+        cur = dep[(dep["window"] == window) & (dep["group"] == g) & dep["rho"].notna()]
+        if cur.empty:
+            continue
+        lo, hi = cur.loc[cur["rho"].idxmin()], cur.loc[cur["rho"].idxmax()]
+        s = (f"<b>{name}</b>: strongest rivalry {_ce_pair_label(lo['a'], lo['b'])} {_rho(lo['rho'], 2)}"
+             f" (90% {_rho(lo['lo'], 2)} to {_rho(lo['hi'], 2)})")
+        if hi["rho"] > 0.0:
+            s += f" &middot; strongest ally {_ce_pair_label(hi['a'], hi['b'])} {_rho(hi['rho'], 2)}"
+        out.append(s)
+    return " &nbsp;·&nbsp; ".join(out)
+
+
+def render_candidate_panel() -> None:
+    C = load_candidate()
+    if C is None:
+        st.info("Candidate Entropy indices are pending — run `python -m pipeline.candidate` "
+                "once all three markets are bootstrapped.")
+        return
+    W, S, party = C["wide"], C["stats"], C["party"]
+    board, dep, one, R = S["board"], C["dep"], C["one"], C["rho"]
+    races = S["races"]
+    last_date = C["share"].index[-1]
+    x1 = last_date + pd.Timedelta(days=1)
+    conf = int(round(100 * S.get("conf", 0.9)))
+    q_min_p = float(S.get("q_min_p", 0.02))
+    colors = {}                       # a candidate keeps one colour in every view
+    for p, base in (("Dem", BLUE), ("Rep", CRIMSON)):
+        fam = _shades(base, CE_MAX_CANDS)
+        for i, b in enumerate(b for b in board if b["party"] == p):
+            colors[b["candidate"]] = fam[i % len(fam)]
+    cm = load_crossmarket()
+    vol_all = cm[0]["vol_dollars"] if cm else pd.Series(dtype=float)
+
+    # ── the three races' suspense ──────────────────────────────────────────────
+    cards = []
+    for r in ("D", "R", "G"):
+        Rr = races[r]
+        d = Rr["H"] - Rr["H_prev"]
+        cards.append(
+            f'<div class="acard" style="--c:{IX_COLORS[CE_RACE_KEY[r]]}" '
+            f'title="Shannon entropy of the closed probability field over every candidate, in bits '
+            f'(completed NY day {S["last_date"]}). Effective candidates = 2^H: how many evenly matched '
+            f'candidates would hold this much suspense.">'
+            f'<div class="aq">{Rr["name"]} &middot; suspense</div>'
+            f'<div class="av">{Rr["H"]:.2f} b</div>'
+            f'<div class="ar">{Rr["eff"]:.0f} effective candidates &middot; top 3 hold '
+            f'{100 * Rr["top3_share"]:.0f}%</div>'
+            f'<div class="ac {"up" if d >= 0 else "down"}">1D {d:+.2f} b</div>'
+            '</div>')
+    st.markdown(
+        f"""
+<div class="h2-name">CoBOE Candidate Entropy Indices<span class="tkr">CE</span></div>
+<div class="ans-strip">{"".join(cards)}</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    # ── controls: zoom (or window) … scale / view · reading … download / the view's own ──
+    # The pills row sits above the view dropdown it depends on, so it reads the
+    # dropdown's value from the previous run (the default view on the first).
+    vmode = CE_VIEWS.get(st.session_state.get("variant_ce"), "path")
+    time_view = vmode in ("path", "share")
+    windows = S.get("windows") or [S.get("default_window", "6m")]
+    zw1, zw2, zw3 = st.columns([0.55, 6.5, 1.4], gap="small", vertical_alignment="center")
+    with zw1:
+        st.markdown(f'<span class="zoom-word">{"Zoom" if time_view else "Window"}</span>',
+                    unsafe_allow_html=True)
+    with zw2:
+        if time_view:
+            zoom_choice = st.radio("Zoom", CE_ZOOMS, index=1, horizontal=True,
+                                   key="zoom_ce", label_visibility="collapsed")
+        else:
+            window = st.radio(
+                "Window", windows,
+                index=windows.index(S["default_window"]) if S.get("default_window") in windows else 0,
+                horizontal=True, key="window_ce", label_visibility="collapsed")
+    with zw3:
+        scale_choice = (st.radio("Scale", ["Linear", "Log"], index=0, horizontal=True,
+                                 key="scale_ce", label_visibility="collapsed")
+                        if vmode == "path" else "Linear")
+    lw1, lw2, lw3, lw4 = st.columns([3.7, 3.4, 0.3, 1.0], gap="small", vertical_alignment="center")
+    with lw1:
+        vlabel = st.selectbox("Candidate Entropy view", list(CE_VIEWS), index=0,
+                              key="variant_ce", label_visibility="collapsed")
+        vmode = CE_VIEWS[vlabel]
+        vname = vlabel.split(" ·")[0]
+    with lw2:
+        rlabel = (st.selectbox("Reading", list(CE_READINGS), index=0, key="reading_ce",
+                               label_visibility="collapsed") if vmode == "path" else None)
+    with lw3:
+        pass                                     # flexible spacer — keeps the download right
+    with lw4:
+        dl_slot = st.empty()                     # the download, once its data exists
+    col, scale, suffix, dec, ref = (CE_READINGS[rlabel] if rlabel else (None, 1.0, "", 0, None))
+    spans = {"3m": 91, "6m": 183, "1y": 365}
+    if time_view:
+        start = (C["share"].index[0] if zoom_choice == "All"
+                 else last_date - pd.Timedelta(days=spans[zoom_choice]))
+
+    def lg(color: str, text: str, dash: bool = False) -> str:
+        style = (f"background:repeating-linear-gradient(90deg,{color} 0 4px,transparent 4px 7px)"
+                 if dash else f"background:{color}")
+        return f'<span class="lg"><span class="lg-line" style="{style}"></span>{text}</span>'
+
+    # the group pills need a wider left column than a legend does
+    sw1, sw2 = st.columns([3.3, 4.9] if time_view else [3.9, 4.3], gap="small",
+                          vertical_alignment="center")
+    if vmode == "path":
+        default = [b["candidate"] for b in board[:6]]
+        with sw1:
+            picked = st.multiselect(
+                "Candidates", [b["candidate"] for b in board], default=default,
+                max_selections=CE_MAX_CANDS, key="ce_cands", label_visibility="collapsed",
+                format_func=lambda c: f"{c} · {'D' if party[c] == 'Dem' else 'R'}")
+        cands = [c for c in picked if c in colors][:CE_MAX_CANDS] or default
+        with sw2:
+            st.markdown('<div class="chart-legend cm">' + "".join(lg(colors[c], c) for c in cands)
+                        + '<span class="lg"><span class="lg-bar"></span>Volume ($), all three races</span>'
+                        + '</div>', unsafe_allow_html=True)
+    elif vmode == "share":
+        with sw1:
+            race = st.radio("Race", list(CE_GROUPS)[:3], index=0, horizontal=True, key="race_ce",
+                            format_func=lambda k: CE_GROUPS[k], label_visibility="collapsed")
+        with sw2:
+            names = [c.split("|", 1)[1] for c in C["share"].columns if c.startswith(race + "|")]
+            st.markdown('<div class="chart-legend cm>' + "".join(
+                lg({CE_REST: CE_REST_COLOR, CE_OTHER: CE_OTHER_COLOR}.get(n, colors.get(n, "#666")),
+                   {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(n, n)) for n in names)
+                + '<span class="lg"><span class="lg-bar"></span>Volume ($), this race</span>'
+                + '</div>', unsafe_allow_html=True)
+    else:
+        with sw1:
+            group = st.radio("Group", list(CE_GROUPS), index=0, horizontal=True, key="group_ce",
+                             format_func=lambda k: CE_GROUP_SHORT[k], label_visibility="collapsed")
+        with sw2:
+            if vmode == "dep":
+                est = st.radio("Estimate", ["Raw ρ̂", "Partial ρ̂"], index=0, horizontal=True,
+                               key="est_ce", label_visibility="collapsed")
+            else:
+                cand = st.selectbox("Candidate", S["groups"][group]["candidates"], index=0,
+                                    key=f"cand_ce_{group}", label_visibility="collapsed")
+
+    plot_kw = dict(config={"displayModeBar": False, "responsive": True}, width="stretch")
+    unit = "%" if suffix == "%" else "bits"
+
+    # ── the view ───────────────────────────────────────────────────────────────
+    if vmode == "path":
+        fig, series = _ce_path_chart(W, cands, colors, col, scale, suffix, dec, ref, start, x1,
+                                     vol_all, scale_choice == "Log")
+        st.plotly_chart(fig, **plot_kw)
+        if col == "q":
+            st.markdown(
+                f'<div class="readout-note" style="margin-top:0">P(pres&nbsp;|&nbsp;nom) is published only while '
+                f'the nomination odds are at least {100 * q_min_p:.0f}% and the two markets agree that the '
+                'general is no likelier than the nomination; elsewhere the line has a gap, and a thin '
+                'candidate has none.</div>', unsafe_allow_html=True)
+        if not series:
+            st.info("None of the selected candidates has this reading in the selected zoom.")
+        dl_df = pd.DataFrame({f"{c} · {rlabel.split(' ·')[0]} ({unit})": scale * s for c, s in series})
+        dl_name = f"{vname}_{zoom_choice}.csv"
+    elif vmode == "share":
+        mkt = load_market(CE_RACE_KEY[race])
+        vol_s = mkt[2]["dollars"] if mkt else pd.Series(dtype=float)
+        fig, sub = _ce_share_chart(C, race, CE_GROUPS[race], colors, start, x1, vol_s)
+        st.plotly_chart(fig, **plot_kw)
+        now = sub.iloc[-1] if len(sub) else pd.Series(dtype=float)
+        named = [c for c in sub.columns if CE_REST not in c and CE_OTHER not in c]
+        st.markdown(
+            f'<div class="readout-note" style="margin-top:0">the top edge is the whole '
+            f'{CE_GROUPS[race]} suspense: the {len(named)} candidates itemised carry '
+            f'{float(now[named].sum()):.2f} b, {CE_REST_LABEL.lower()} {float(now.get(race + "|" + CE_REST, 0.0)):.2f} b'
+            f' and {CE_OTHER_LABEL.lower()} {float(now.get(race + "|" + CE_OTHER, 0.0)):.2f} b '
+            f'&middot; a candidate&rsquo;s band is its own odds &times; its bits</div>', unsafe_allow_html=True)
+        dl_df = sub.rename(columns={c: {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(
+            c.split("|", 1)[1], c.split("|", 1)[1]) for c in sub.columns})
+        dl_df.insert(0, "Race suspense", sub.sum(axis=1))
+        dl_name = f"CE-SHARE_{race}_{zoom_choice}.csv"
+    elif vmode == "dep":
+        spec = S["groups"][group]
+        rows_c, cols_c = spec.get("a") or spec["candidates"], spec.get("b") or spec["candidates"]
+        Dg = dep[(dep["window"] == window) & (dep["group"] == group)]
+        lookup = {(r_.a, r_.b): r_._asdict() for r_ in Dg.itertuples()}
+        c1, c2 = st.columns([0.95, 1.1], gap="small")
+        with c1:
+            st.markdown(
+                f'<div class="vrs-title">Who moves with whom</div><div class="vrs-sub">{CE_GROUPS[group]} '
+                f'&middot; {window} window &middot; {"partial" if est == "Partial ρ̂" else "raw"} ρ̂ of daily '
+                'probit innovations &middot; washed-out cells cannot be told from zero &middot; '
+                'blank: no estimate</div>',
+                unsafe_allow_html=True)
+            st.plotly_chart(_ce_dep_heat(rows_c, cols_c, lookup, spec.get("a") is None,
+                                         est == "Partial ρ̂", conf), **plot_kw)
+        with c2:
+            pairs = ([(a, b) for i, a in enumerate(rows_c) for b in rows_c[i + 1:]] if spec.get("a") is None
+                     else [(a, b) for a in rows_c for b in cols_c])
+            pairs = [p for p in pairs if any(f"{group}|{x}|{y}|exp" in R.columns for x, y in (p, p[::-1]))]
+            if not pairs:
+                st.info("No pair in this group has enough history yet.")
+            else:
+                by_rho = Dg[Dg["rho"].notna()]
+                strongest = (by_rho.loc[by_rho["rho"].abs().idxmax()] if len(by_rho) else None)
+                top = (strongest["a"], strongest["b"]) if strongest is not None else None
+                pair_of = {_ce_pair_label(a, b): (a, b) for a, b in pairs}
+                labels = list(pair_of)
+                pick = next((i for i, lab in enumerate(labels) if pair_of[lab] == top), 0)
+                # one widget per group: a selectbox keeps its index when its options
+                # change, which would land a new group on an arbitrary pair
+                plabel = st.selectbox("Pair", labels, index=pick, key=f"pair_ce_{group}",
+                                      label_visibility="collapsed")
+                a, b = pair_of[plabel]
+                st.markdown(
+                    f'<div class="vrs-title">{a} &times; {b}</div><div class="vrs-sub">expanding ρ̂ with its '
+                    f'90% Fisher band &middot; dashed: trailing 180 days &middot; dotted: no link</div>',
+                    unsafe_allow_html=True)
+                st.plotly_chart(_ce_pair_fig(R, group, a, b), **plot_kw)
+        dl_df = Dg.sort_values("rho").reset_index(drop=True)
+        dl_name = f"CE-DEP_{group}_{window}.csv"
+    else:
+        O = one[(one["window"] == window) & (one["group"] == group)]
+        r2 = O.loc[O["candidate"] == cand, "r2"]
+        r2 = float(r2.iloc[0]) if len(r2) and np.isfinite(r2.iloc[0]) else None
+        Dg = dep[(dep["window"] == window) & (dep["group"] == group)
+                 & ((dep["a"] == cand) | (dep["b"] == cand))]
+        links = [{"other": r_.b if r_.a == cand else r_.a, "rho": r_.rho, "lo": r_.lo, "hi": r_.hi,
+                  "n": int(r_.n), "partial": r_.rho_partial} for r_ in Dg.itertuples() if np.isfinite(r_.rho)]
+        avg = float(O["r2"].mean()) if len(O) and O["r2"].notna().any() else None
+        rival = min(links, key=lambda r_: r_["rho"]) if links else None
+        ally = max(links, key=lambda r_: r_["rho"]) if links else None
+        has_ally = ally is not None and ally["rho"] >= 0.02      # a +0.01 is no ally
+        sh = _ce_short(cand)
+        cards = [
+            ("Share of moves explained", f"{100 * r2:.0f}%" if r2 is not None else "—",
+             f"R²: how much of {sh}&rsquo;s daily moves the other {len(links)} explain at once", NAVY),
+            ("Group average", f"{100 * avg:.0f}%" if avg is not None else "—",
+             "the same R², averaged over the group", INK),
+            ("Strongest rival", f"{rival['rho']:+.2f}" if rival else "—",
+             (f"with {_ce_short(rival['other'])} &middot; raw ρ̂ &middot; 90% [{rival['lo']:+.2f}, {rival['hi']:+.2f}]"
+              if rival else "no pair yet"), CRIMSON),
+            ("Strongest ally", f"{ally['rho']:+.2f}" if has_ally else "none",
+             (f"with {_ce_short(ally['other'])} &middot; raw ρ̂ &middot; 90% [{ally['lo']:+.2f}, {ally['hi']:+.2f}]"
+              if has_ally else "no candidate rises and falls with this one"), BLUE),
+        ]
+        st.markdown(
+            '<div class="ans-strip">' + "".join(
+                f'<div class="acard" style="--c:{c}"><div class="aq">{q}</div><div class="av">{v}</div>'
+                f'<div class="ar">{s}</div></div>' for q, v, s, c in cards) + '</div>',
+            unsafe_allow_html=True)
+        st.markdown(
+            f'<div class="vrs-title">What moves with {cand}</div><div class="vrs-sub">{CE_GROUPS[group]} '
+            f'&middot; {window} window &middot; bars: each link holding every other candidate fixed '
+            '(partial ρ̂) &middot; diamonds: the plain link (raw ρ̂)</div>', unsafe_allow_html=True)
+        if links:
+            st.plotly_chart(_ce_one_fig(links), **plot_kw)
+        else:
+            st.info("This candidate has no pair with enough history in this window.")
+        dl_df = pd.DataFrame(links)
+        dl_name = f"CE-ONE_{group}_{window}.csv"
+    dl_slot.download_button("Download ↓", key="dl_ce", data=dl_df.to_csv(), file_name=dl_name, mime="text/csv")
+
+    # ── readout ────────────────────────────────────────────────────────────────
+    def cells(fn) -> str:
+        return "".join(f"<td class='num'>{fn(r)}</td>" for r in ("D", "R", "G"))
+
+    def chg(r: str) -> str:
+        d = races[r]["H"] - races[r]["H_prev"]
+        return f"<span class='{'up' if d >= 0 else 'down'}'>{d:+.2f} b</span>"
+
+    heads = "".join(
+        f"<th class='num' style='color:{IX_COLORS[CE_RACE_KEY[r]]}'>{races[r]['name']}</th>" for r in ("D", "R", "G"))
+    win_txt = S["default_window"] if time_view else window
+    st.markdown(
+        f"""
+<div class="readout-title">Candidate Entropy Readout</div>
+<table class="elect-tbl ce-readout">
+<thead><tr><th></th>{heads}</tr></thead>
+<tbody>
+  <tr><td>Race suspense (entropy H)</td>{cells(lambda r: f"{races[r]['H']:.2f} b")}</tr>
+  <tr><td>1D change</td>{cells(chg)}</tr>
+  <tr><td>Effective candidates (2<sup>H</sup>)</td>{cells(lambda r: f"{races[r]['eff']:.1f}")}</tr>
+  <tr><td>Leader&rsquo;s share of the suspense</td>{cells(lambda r: f"{100 * races[r]['top1_share']:.0f}%")}</tr>
+  <tr><td>Top-3 share of the suspense</td>{cells(lambda r: f"{100 * races[r]['top3_share']:.0f}%")}</tr>
+  <tr><td>Total correlation (overlap of the candidates&rsquo; questions)</td>{cells(lambda r: f"{races[r]['total_corr']:.2f} b")}</tr>
+  <tr><td>Candidates priced / liquid</td>{cells(lambda r: f"{races[r]['n_priced']} / {races[r]['n_liquid']}")}</tr>
+</tbody>
+</table>
+<div class="readout-note">
+  <div>who moves with whom, {win_txt} window: {_ce_dep_summary(dep, win_txt)}</div>
+  <div>completed daily series through {S['last_date']} &middot; liquid: ever priced at 5&cent; or better on 100 days &middot;
+  a link needs {S['min_pair']} paired days &middot; intervals: {conf}% block bootstrap</div>
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+    st.markdown(_ce_board_html(board, races, q_min_p), unsafe_allow_html=True)
+
+    st.markdown(
+        f"""
+<div class="fine">
+CoBOE Candidate Entropy Indices (CE) read the three races&rsquo; closed probability fields
+(the <i>About</i> tab, &ldquo;From trades to a closed probability field&rdquo;) candidate by
+candidate. A candidate&rsquo;s <b>bits</b> are the information their eventual result still
+holds: PRES = &minus;log&#8322; P(president), NOM = &minus;log&#8322; P(nominated) and
+GEN|NOM = &minus;log&#8322; P(president&nbsp;|&nbsp;nominated), which add exactly
+(PRES = NOM + GEN|NOM) and whose last term is the same implied electability as the
+Cross-Market tab&rsquo;s <i>Wins if nominated</i>. <b>Suspense carried</b> is a
+candidate&rsquo;s odds times its bits: their share of the race&rsquo;s entropy, and the
+shares of every candidate add up to the race&rsquo;s E in bits, which is what CE-SHARE
+stacks. <b>Who moves with whom.</b> Within each race, and across the two
+parties&rsquo; leading candidates, every liquid candidate&rsquo;s daily move is read on
+the probit scale and the correlations between them taken. The raw ρ̂ is the ordinary
+correlation of two candidates&rsquo; daily moves &mdash; negative when one gains as the
+other loses, positive when they rise and fall together, zero when a move in one says
+nothing about the other. The partial ρ̂ holds every other candidate in the group
+fixed, so a pair that moves together only because both track a third candidate shows
+a small partial next to a large raw ρ̂; and R² is the share of one candidate&rsquo;s
+moves that all the others explain at once. These are realized co-movements of thin
+markets&rsquo; closes (carried forward on untraded days), not causal links or the
+candidates&rsquo; intentions; intervals come from a seeded circular block bootstrap
+(10-day blocks); a candidate is liquid once priced at 5&cent; or better on 100 days; and a
+link is published after {S['min_pair']} paired days. CoBOE is an affectionate tribute
+to Cboe Global Markets and to Conrad; it is not affiliated with, endorsed by, or in
+any way aware of Cboe Global Markets, any prediction market, or any candidate.
+Nothing here is investment advice.
+</div>
+""",
+        unsafe_allow_html=True,
+    )
+
+
 # ── about tab ────────────────────────────────────────────────────────────────
 def _about_h4(text: str) -> None:
     st.markdown(f'<div class="about-h4">{text}</div>', unsafe_allow_html=True)
@@ -1975,6 +2789,7 @@ CoBOE variously measures how uncertain the 2028 U.S. presidential race is. We pu
 
 - **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts, and all three are charted together on the **Volatility Indices** tab.
 - The **Cross-Market (X28)** tab tracks implied probabilities the three races together.  
+- The **Candidate Entropy (CE)** tab takes the races apart candidate by candidate: each candidate's bits, the suspense they carry, and whose odds move together.
 - The **Vance & Rubio Standoff (VRS)** tab prices the two "will they run?" contracts jointly. 
 
 NB: The CBOE's VIX prices uncertainty out of an options chain. Kalshi data has no public options chain. Only trades are available, so each index is computed directly from the candidates' prices, using the arithmetic of information (bits and entropy) rather than a fitted forecasting model.
@@ -2032,6 +2847,22 @@ These indices combine the three races to answer questions about general election
 - **TEMPO-ALL: which race is repricing fastest?** TEMPO-ALL, the Weighted Repricing Rate, puts the 30-day information tempo of all three races on one chart. **Democratic primary**, **Republican primary** and **General election** are all scored against their own schedules.
 
 - **Other NBs on this tab.** **Party Share of Total** is the share of the total suspense that is about which party rather than which candidate, and **Primary Uncertainty** is the rest. **Combined Electability Divergence** blends the two parties' electability readings, weighted by each party's chance of winning the presidency. The **unlisted residual** is the probability the market assigns to someone who is not on the board.
+"""
+        )
+        _about_h4("Candidate Entropy readings: CE tab")
+        st.markdown(
+            r"""
+The **Candidate Entropy** tab does what the cross-market tab does for a party, for each candidate: how much of a race's suspense sits with one person, and whose odds rise and fall together. The three cards repeat each race's total suspense in bits - the number behind E.
+
+- **CE-PATH: a candidate's bits over time.** One line per candidate (pick up to 16; it opens on the six with the best presidency odds) and a **Reading** dropdown for what the line shows. The first three readings are the bits it would take to settle that candidate's fate, stage by stage, and they **add up exactly**: *bits to the presidency* = *bits to the nomination* + *bits to the general, if nominated*. The last of the three is the same implied electability the cross-market tab calls *Wins if nominated*, counted in bits instead: **0 bits means the general is a certainty if they are nominated, 1 bit a coin flip.** *Suspense carried* is a candidate's odds times their bits - **their share of the race's suspense** - and everyone's shares add up to the race's total. The last three readings simply plot the odds themselves, in percent, with a dotted line at the 50% coin flip. *P(pres | nom)* is published only while the nomination odds are at least 2% and the two markets agree that the general is no likelier than the nomination: elsewhere the line has a gap.
+
+- **CE-SHARE: the race's suspense, split by candidate.** One race at a time. Each band is one candidate's suspense carried, stacked so that **the top edge is the race's whole suspense** - the same number as the card. The grey cap is the long tail: everyone on the board who is not among the eight itemised, plus anyone unlisted. **It is usually the biggest band of all** - in a wide race most of the suspense sits with the field, not the frontrunners.
+
+- **CE-DEP: who moves with whom.** A grid of every pair among the eight most liquid candidates of a race (or the six leading Democrats against the six leading Republicans, under *Across parties*). Each cell is the ordinary correlation of the two candidates' daily moves: **blue when they rise and fall together, red when one gains as the other loses, white at zero.** A *washed-out* cell cannot be told from zero with 90% confidence - skip it. The chart beside it follows one pair's link through time, opening on the strongest pair of the window. The **Estimate** switch swaps the plain link for the **partial** one, which holds every other candidate in the group fixed: **a pair with a strong plain link and a weak partial one is two candidates tracking a third.** That is how a one-against-many dependence shows itself.
+
+- **CE-ONE: what moves a candidate.** One candidate against the rest of the group. **Share of moves explained** (R²) is how much of their daily moves all the others explain at once; the bars give each other candidate's link with them holding the rest fixed (the partial link), with the plain link marked as a diamond.
+
+Other NBs on this tab: **the candidate board** lists every candidate priced in both a primary and the general with their odds, their bits to the presidency split into nomination and general-if-nominated, and their 1D change; *thin* candidates (nomination odds under 2%) get no split. **Effective candidates** is 2^H, the **top-3 share** is the share of the suspense the three leaders carry, and **total correlation** is how much the candidates' separate "will they win?" questions overlap - zero if their odds were independent of one another.
 """
         )
         _about_h4("Standoff readings: Vance & Rubio tab")
@@ -2243,7 +3074,30 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 - *Reading.* $\hat\rho>0$: the market moves the two decisions together; $\hat\rho<0$: a standoff. Mutual information $I(A;B)$ and the conditionals $P(B\mid A)$, $P(B\mid A^c)$ come off the same table. These are thin markets (about three prints a day between the pair; closes are carried forward on untraded days), so dependence is the least precise ingredient on the page — the sensitivity chart gives every answer for any $\hat\rho\in[-1,1]$.
 """
         )
-        _about_h4("6. Final NBs, Display fields")
+        _about_h4("6. Candidate Entropy (CE)")
+        st.markdown(
+            r"""
+Built from the same three closed fields, one per completed NY day; no new data.
+
+**Per-candidate bits.** For a candidate $i$ with nomination odds $n_i=\hat p^{\text{nom}}_i$ and presidency odds $g_i=\hat p^{G}_i$:
+
+$$\text{PRES}_i=-\log_2 g_i,\qquad \text{NOM}_i=-\log_2 n_i,\qquad \text{GEN|NOM}_i=-\log_2 q_i,\qquad q_i=\frac{g_i}{n_i}$$
+
+so $\text{PRES}=\text{NOM}+\text{GEN|NOM}$ exactly: the chain rule for surprisals, $-\log P(A\cap B)=-\log P(B)-\log P(A\mid B)$. $q_i=P(\text{pres}\mid\text{nom})$ is the implied electability behind X28's ELECT-KL; it is published only when $n_i\ge 0.02$ and $g_i\le n_i$.
+
+- *Mechanical:* a candidate's bits are surprisals, not the binary entropy $h(\hat p_i)$, which is largest at 50% and identical at 5% and 95%. What adds up across stages is $-\log_2\hat p$.
+- *Information-theoretic:* $-\log_2\hat p_i$ is the information learning that candidate $i$ wins would deliver; **suspense carried** $c_i=\hat p_i\cdot\text{bits}_i$ is its expected value, the $i$-th term of the race's entropy, so $\sum_i c_i=H$ in bits. CE-SHARE stacks the $c_i$ (the eight most liquid itemised, the rest of the board and the unlisted residual bucketed) and its top edge is E's bit count.
+
+**Co-movement.** For a group of liquid candidates, the daily innovations $\Delta z_{i,t}$ on the probit scale $z=\Phi^{-1}(\hat p)$, as in VRS:
+
+- *Raw $\hat\rho_{ij}$:* the Pearson correlation of $\Delta z_i$ and $\Delta z_j$ over the window.
+- *Partial $\hat\rho_{ij\cdot S}$:* $-\omega_{ij}/\sqrt{\omega_{ii}\omega_{jj}}$ from the precision matrix $\Omega=C^{-1}$ of the group's correlation matrix — the link between $i$ and $j$ with every other member held fixed. A pair that moves together only through a third candidate shows a large raw and a small partial link: the one-against-many reading.
+- *$R^2_i$:* $1-1/(C^{-1})_{ii}$, the multiple correlation of $\Delta z_i$ on all the others — the share of $i$'s moves the group explains at once.
+- *Intervals and groups:* a seeded circular block bootstrap (1,000 resamples, 10-day blocks, 90%); a link is published after 120 paired days; the heatmap washes out cells whose interval spans zero (partials: $|\hat\rho|<2/\sqrt n$). Groups are the eight most liquid candidates of each race and the leading six Democrats against the leading six Republicans; windows are 6 months, 1 year and all. Liquid means ever priced at 5¢ or better on 100 days.
+- *Reading:* $\hat\rho<0$, the market trades the two as competing for the same voters; $\hat\rho>0$, as rising and falling together. These are realized co-movements of thin closes (carried forward on untraded days), not causation: nothing here says which candidate moved first.
+"""
+        )
+        _about_h4("7. Final NBs, Display fields")
         st.markdown(
             r"""
 - *Quote table.* One row per index on the Volatility Indices tab. **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines toss-up-ness ($H_2$) with its 1-day change.
@@ -2251,18 +3105,21 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
 - *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
 
 - *Standoff cards.* Each of the four answers is shown with its 90% interval and a change labelled **Intraday** (against the last completed close, when the latest tick is from the current day) or **1D** (against the prior close). **Joint history** is the number of daily innovations behind $\hat\rho$, and **Fréchet bounds on P(both)** is the envelope the marginals alone permit. The readout adds the two marginals, **P(both) 52-Week High / Low** (that answer's extremes over the trailing year's closes) and **Days to Jan 1, 2028** (calendar days to the deadline).
+
+- *Candidate Entropy tab.* The three **suspense** cards are each race's $H$ in bits with its 1D change — the number behind E, on its own scale. The **candidate board** lists every candidate priced in both a primary and the general: nomination and presidency odds, **Wins if nominated** ($q_i$), **Bits to the presidency** split into nomination and general-if-nominated (grey and unsplit for *thin* candidates, whose nomination odds are under 2%), **Suspense carried** ($c_i$ against the presidency) and the 1D change in presidency odds, in points. The readout adds **Effective candidates** ($2^H$), the **leader's share** and **top-3 share** of the suspense and **total correlation** $\sum_i h(\hat p_i)-H$.
 """
         )
 
 
-# ── tabs: About + the indices on one chart + Cross-Market + Standoff ─────────
+# ── tabs: About + the indices on one chart + Cross-Market + Candidate + Standoff ─
 all_tabs = st.tabs(
     ["About",
      "Volatility Indices · " + " / ".join(MARKETS[key].index_name for key in MARKETS),
      "Cross-Market · Party vs. Primary & Electability",
+     "Candidate Entropy",
      "Mark's Vance & Rubio Standoff"]
 )
-about_tab, indices_tab, cross_tab, standoff_tab = all_tabs
+about_tab, indices_tab, cross_tab, cand_tab, standoff_tab = all_tabs
 
 with about_tab:
     render_about_panel()
@@ -2270,6 +3127,8 @@ with indices_tab:
     render_indices_panel()
 with cross_tab:
     render_crossmarket_panel()
+with cand_tab:
+    render_candidate_panel()
 with standoff_tab:
     render_standoff_panel()
 

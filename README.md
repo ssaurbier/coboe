@@ -6,7 +6,7 @@ uncertainty, CoBOE prices the uncertainty implied by prediction markets.
 
 The deployed page — **[coboe.streamlit.app](https://coboe.streamlit.app)** —
 charts the three indices together on one tab (one reading at a time; the
-legend switches each index on or off), plus two tabs that read contracts
+legend switches each index on or off), plus three tabs that read the contracts
 jointly:
 
 | Index | Event | What it measures |
@@ -15,6 +15,7 @@ jointly:
 | **R28VIX** | 2028 Republican presidential primary | Uncertainty of the Republican nomination |
 | **G28VIX** | Next presidential election (person) | Uncertainty of who the next president is — across all parties |
 | **X28** | the three races together | Party vs. Primary entropy split and Electability Divergence |
+| **CE** | the three races together, candidate by candidate | Each candidate's bits and the suspense they carry; who moves with whom |
 | **VRS** | 2028 Republican "will run" contracts | Joint odds that Vance and/or Rubio announce a campaign |
 
 Each index aggregates the full field of candidate contracts on Kalshi
@@ -30,16 +31,21 @@ how fast the probability distribution is repricing),
 martingale pace `H/(T − t)`; 1.0 is exactly on schedule), plus a
 **Cross-Market (X28)** tab decomposing general-election entropy into Party vs.
 Primary uncertainty and quantifying per-party Electability Divergence
-`D_KL(G|Party || Primary)`, and a **Vance & Rubio Standoff (VRS)** tab
-publishing the joint odds of two 2028 "will run" decisions — both run, only one
-runs, neither runs — from the two Kalshi contracts' marginals and a dependence
-estimate read off their own co-movement (martingale product rule → tetrachoric
-ρ → Gaussian copula, with Fréchet bounds, block-bootstrap intervals and a
-ten-estimator robustness table).
+`D_KL(G|Party || Primary)`, a **Candidate Entropy (CE)** tab that takes the
+races apart candidate by candidate — bits to the presidency, split exactly into
+nomination and general-if-nomination; the suspense each candidate carries of
+the race's entropy; and who moves with whom (raw, partial and one-vs-field
+dependence of the candidates' daily moves, with block-bootstrap intervals) —
+and a **Vance & Rubio Standoff (VRS)** tab publishing the joint odds of two
+2028 "will run" decisions — both run, only one runs, neither runs — from the
+two Kalshi contracts' marginals and a dependence estimate read off their own
+co-movement (martingale product rule → tetrachoric ρ → Gaussian copula, with
+Fréchet bounds, block-bootstrap intervals and a ten-estimator robustness
+table).
 
 The page refreshes **daily, automatically** (GitHub Actions cron ≈ 7am ET →
 commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
-[decision tree](specs/decision-tree.md) · specs 2–5 in
+[decision tree](specs/decision-tree.md) · specs 2–6 in
 [specs/](specs/).
 
 > CoBOE is an affectionate tribute to Cboe Global Markets and to Conrad; it
@@ -50,14 +56,15 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 
 ```
 ├── app/coboe_dashboard.py     ← the deployed page (tabs: Volatility Indices —
-│                                 D28/R28/G28VIX overlaid on one chart, X28, VRS, About)
+│                                 D28/R28/G28VIX overlaid on one chart, X28, CE, VRS, About)
 ├── pipeline/                  ← shared pipeline: kalshi client, index math,
 │                                 caches, bootstrap/update CLIs, self-checks,
-│                                 crossmarket.py (X28) and standoff.py (VRS)
+│                                 crossmarket.py (X28), candidate.py (CE) and standoff.py (VRS)
 ├── d28vix/ r28vix/ g28vix/    ← per-market data (committed caches + local raw)
 │   └── data/<EVENT>/          ← db_*.parquet + kxvix.csv committed; raw CSVs
 │                                 and *_all_trades.* stay local (gitignored)
 ├── crossmarket/data/          ← X28 outputs (committed)
+├── candidate/data/            ← CE outputs (committed, ≈1.4 MB)
 ├── standoff/data/             ← VRS outputs + the run event's full tick cache
 │                                 and contract metadata (committed, <2 MB)
 ├── specs/                     ← PRD companions: tech specs + decision tree
@@ -74,10 +81,11 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 python3.13 -m venv .venv && .venv/bin/pip install -r requirements.txt
 
 .venv/bin/streamlit run app/coboe_dashboard.py     # the combined page
-.venv/bin/python -m tests.test_dashboard            # headless check of the page (≈5 s)
+.venv/bin/python -m tests.test_dashboard            # headless check of the page (≈25 s)
 .venv/bin/python -m pipeline.selfcheck              # sanity checks, all markets
 .venv/bin/python -m pipeline.update                 # manual data refresh
 .venv/bin/python -m pipeline.standoff --offline     # rebuild VRS from its committed cache
+.venv/bin/python -m pipeline.candidate               # rebuild CE from the committed panels
 ```
 
 The page reruns by itself whenever a source file changes (`runOnSave` in
@@ -85,7 +93,7 @@ The page reruns by itself whenever a source file changes (`runOnSave` in
 with no reload and no "Rerun" prompt (the skin hides Streamlit's toolbar).
 `tests/test_dashboard.py` needs only the app's own requirements: it runs the
 real page through Streamlit's `AppTest` and walks the Volatility Indices tab's
-controls, and CI (`.github/workflows/test-app.yml`) runs it on every pull
+controls and the Candidate Entropy tab's four views, and CI (`.github/workflows/test-app.yml`) runs it on every pull
 request and on every push to `main`.
 
 Rebuild a market from scratch (full-history API pull, ~10–40 min, resumable):

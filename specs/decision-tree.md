@@ -273,7 +273,8 @@ build-out
 │
 ├─ D12 page: tabs + family strip [user] ──❌ stacked ──❌ selector-chips
 │      ├─ D16 G28VIX: whole-field uncertainty ──🔶 per-party sub-indices (roadmap)
-│      └─ D19 one chart for the three indices, legend switches [user] ──❌ a tab per market ──❌ Plotly-native legend
+│      ├─ D19 one chart for the three indices, legend switches [user] ──❌ a tab per market ──❌ Plotly-native legend
+│      └─ D20 Candidate Entropy tab: bits + co-movement, four views [user] ──❌ Bernoulli h(p) bits ──🔶 matchups, lead-lag
 │
 └─ D14 requirements pinned · D15 legacy kept as reference · D17 NY day boundaries
 
@@ -343,3 +344,51 @@ with a toggle-able legend for each index.
 **User decision** (2026-12-22): one tab, one chart, toggle-able legend per
 index. The implementation choices above — widget legend over Plotly's, pooled
 volume, fitted linear range — were made in the same build to serve it.
+
+## D20 — Candidate Entropy tab: each candidate's bits, and who moves with whom
+
+**Context:** the owner asked for a tab between Cross-Market and Standoff that
+does what X28 does per party, candidate by candidate: each candidate's
+"entropy" for the primary, the general and the general-given-primary, plus the
+interdependence between all sets of candidates — one-to-one, and one against
+many. Research and a plan first; the owner approved the plan with one change
+(the CE-PATH candidate cap: 16, not 8).
+
+- ✅ **A candidate's bits are surprisal, not Bernoulli entropy.** "A
+  candidate's entropy" could mean $h(p)$, the entropy of their own yes/no
+  event — largest at 50%, identical at 5% and 95%. What the races' E is made
+  of is the surprisal $-\log_2\hat p$: the information the result still holds.
+  It adds up the way the owner framed the stages — PRES = NOM + GEN|NOM, the
+  last term the implied electability X28 publishes as *Wins if nominated*. The
+  Bernoulli form survives as **suspense carried**, $\hat p\cdot\text{bits}$: a
+  candidate's share of the race's entropy, which sum to E in bits.
+- ✅ **Gen|nom only where it is defined and consistent:** nomination odds ≥ 2%
+  and P(pres) ≤ P(nom). Below that, two thin markets disagree by more than the
+  quantity, so the reading is blank rather than a ratio of noise.
+- ✅ **Dependence on the probit scale, three readings for three questions.**
+  Raw ρ̂ (do these two move together?), partial ρ̂ holding the rest of the group
+  fixed (is it *them*, or a third candidate they both track? — the
+  one-against-many question) and R² (how much of a candidate's moves do all
+  the others explain at once). Groups: the eight most liquid candidates of each
+  race and the 6 × 6 leading Dem × GOP grid. Windows 6m / 1y / All — a 3-month
+  window is shorter than the 120 paired days a ρ̂ needs.
+- ✅ **Intervals and a noise floor on display.** A block-bootstrap 90%
+  interval on every ρ̂; heatmap cells whose interval spans zero are washed out.
+- ✅ **Built from the committed panels, no new pulls** (`pipeline/candidate.py`):
+  ≈1.4 MB of compact outputs under `candidate/data/`, rebuilt by the daily
+  cron and checked by `pipeline.selfcheck` (bit identity, shares summing to the
+  entropy, determinism, git tracking).
+- ✅ **CE-PATH capped at 16 candidates** (owner's decision; the default is the
+  top six by presidency odds). Value tags appear up to six lines, beyond that
+  the legend and hover carry the names.
+- ❌ Bernoulli $h(\hat p)$ as "a candidate's entropy" — maximal at 50%, blind
+  to direction, and it does not add across stages.
+- ❌ Pairwise matchup probabilities (P(A beats B)) — need a joint model the
+  markets do not price; deferred.
+- ❌ Lead–lag tests for "who moves whom" — research found the lagged terms
+  negligible next to the contemporaneous link at the daily frequency; deferred.
+- ❌ Per-candidate volume bars — would need per-candidate dollar panels in the
+  repo; the tab shows pooled race volume as context, like every other tab.
+
+**User decision** (2026-12-22): build the tab as planned; cap CE-PATH at 16
+candidates.
