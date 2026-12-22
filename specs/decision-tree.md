@@ -408,7 +408,9 @@ had no Linear | Log.
   from zero, with no grid gaps and a palette that did not track the value
   (+0.55 came out nearly white, +0.16 solid blue). Now one heatmap, fill =
   ρ̂ on a 41-stop scale mixed in-app, and a text layer: bold where the 90%
-  interval leaves zero out, grey where it cannot.
+  interval leaves zero out — grey where it cannot at first; the owner found
+  grey hard to read, so the figures are one solid colour and weight alone
+  carries the confidence.
 - ✅ **The page's red and green, not the parties' blue and crimson.** In the
   Dem × GOP grid the parties' code reads as party.
 - ✅ **CE-ONE has a direction.** Its bars were correlations — symmetric, the
@@ -429,4 +431,25 @@ had no Linear | Log.
 - ❌ A diamond per bar for the plain link — a second encoding, far from the
   bar it was meant to qualify.
 
-**User decision** (2026-12-22): the five edits above, as asked.
+**User decision** (2026-12-22): the five edits above, as asked; then the
+figures in one solid colour, all legible.
+
+## D22 — The data caches follow their files
+
+**Context** (2026-12-22, first look at the merged tab): CE-ONE crashed live with
+`'Pandas' object has no attribute 'a_on_b'`. After a push, Streamlit Cloud
+re-runs the app in the same process (the tab already re-imported `pipeline/`
+for that reason) — and the loaders were cached on their arguments alone, so
+the new code was handed the pair table cached from before the merge.
+
+- ✅ **Each loader is keyed on its files' size and modification time**
+  (`_file_stamp`), read once per version of them: a changed file is re-read,
+  an unchanged one is not.
+- ✅ **CE-ONE degrades to a note** when the pair table predates the view, the
+  rest of the tab unaffected.
+- ❌ Clearing the caches on every run — the tables are megabytes, read per
+  visit.
+- ❌ Relying on the process restarting — the page's own code already assumes
+  it does not.
+
+**Checked by** `tests/test_dashboard.py::test_data_cache_follows_files`.
