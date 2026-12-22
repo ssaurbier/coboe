@@ -18,8 +18,8 @@ import numpy as np
 import pandas as pd
 
 from . import cache
-from .config import (CROSSMARKET_PATHS, MARKETS, REPO_ROOT, STANDOFF_PATHS, TZ,
-                     Market)
+from .config import (CANDIDATE_PATHS, CROSSMARKET_PATHS, MARKETS, REPO_ROOT,
+                     STANDOFF_PATHS, TZ, Market)
 from .update import update
 
 CHECKED_FILES = ["kxvix", "panel_daily", "dollars_daily", "tick_cache",
@@ -377,14 +377,24 @@ def standoff_sanity() -> list[str]:
         problems.append("field pair rho outside [−1, 1]")
 
     # 6. Determinism: the build is a pure function of the committed tick cache
+    #    plus the build's calendar day (the NY day still running at refresh
+    #    time is excluded; a day later that same day counts as complete), so
+    #    rebuild as of both states and require the refresh's own one to match
     ticks = so.load_cache()
     if ticks is None or ticks.empty:
         problems.append("standoff tick cache empty")
     else:
-        _, _, _, s1 = so.build_standoff(ticks)
-        _, _, _, s2 = so.build_standoff(ticks)
-        if json.dumps(s1, sort_keys=True) != json.dumps(s2, sort_keys=True):
+        last = pd.Timestamp(stats["last_tick"])
+        rebuilds = [so.build_standoff(ticks, now_utc=now)[3]
+                    for now in (last, last + pd.Timedelta(days=1))]
+        again = so.build_standoff(ticks, now_utc=last)[3]
+        if json.dumps(rebuilds[0], sort_keys=True) != json.dumps(again, sort_keys=True):
             problems.append("standoff build not deterministic (two rebuilds differ)")
+        s1 = next((s for s in rebuilds if s["last_date"] == stats["last_date"]), None)
+        if s1 is None:
+            problems.append(f"stats last_date {stats['last_date']} matches no rebuild "
+                            f"({' / '.join(s['last_date'] for s in rebuilds)})")
+            s1 = rebuilds[0]
         if s1["rho"] != stats["rho"]:
             problems.append(f"stats rho {stats['rho']} != rebuild from cache {s1['rho']}")
         if abs(s1["outcomes"]["both"]["close"] - stats["outcomes"]["both"]["close"]) > 1e-9:
@@ -395,6 +405,93 @@ def standoff_sanity() -> list[str]:
                  if path.exists() and not _tracked(path)]
     if untracked:
         problems.append(f"standoff files not tracked by git: {untracked}")
+    return problems
+
+
+def candidate_sanity() -> list[str]:
+    """Verify the Candidate Entropy (CE) invariants (D20)."""
+    from . import candidate as ce
+
+    problems: list[str] = []
+    missing = [k for k, path in CANDIDATE_PATHS.items() if not path.exists()]
+    if missing:
+        return [f"missing candidate files: {missing}"]
+    daily = pd.read_parquet(CANDIDATE_PATHS["daily"])
+    share = pd.read_parquet(CANDIDATE_PATHS["share"])
+    rho = pd.read_parquet(CANDIDATE_PATHS["rho"])
+    dep = pd.read_parquet(CANDIDATE_PATHS["dep"])
+    one = pd.read_parquet(CANDIDATE_PATHS["one"])
+    stats = json.loads(CANDIDATE_PATHS["stats"].read_text())
+    if daily.empty:
+        return ["candidate daily table empty"]
+
+    # 1. Exact identity: bits to the presidency = bits to the nomination + bits
+    #    to the general given it, wherever the conditional odds are published —
+    #    and only above the liquidity floor, inside [0, 1]
+    pub = daily["q"].notna()
+    err = (daily["bits_pres"] - daily["bits_nom"] - daily["bits_gn"])[pub].abs().max()
+    if not pub.any() or err > 1e-5:
+        problems.append(f"bit identity violated: max |err| {err:.1e} over {int(pub.sum())} rows")
+    if (daily.loc[pub, "p_nom"] < ce.Q_MIN_P).any():
+        problems.append("P(pres | nom) published below the liquidity floor")
+    if not daily.loc[pub, "q"].between(0.0, 1.0).all():
+        problems.append("P(pres | nom) outside [0, 1]")
+
+    # 2. The entropy each candidate carries adds up to the published race
+    #    entropy, on every day
+    for race, key in (("D", "d28vix"), ("R", "r28vix"), ("G", "g28vix")):
+        cols = [c for c in share.columns if c.startswith(f"{race}|")]
+        H = pd.read_parquet(MARKETS[key].paths["db_daily"])["entropy_bits"]
+        both = pd.concat([share[cols].sum(axis=1), H], axis=1).dropna()
+        err = float((both.iloc[:, 0] - both.iloc[:, 1]).abs().max()) if len(both) else float("nan")
+        if not len(both) or err > 1e-5:
+            problems.append(f"{race} carried shares != entropy_bits (max |err| {err:.1e})")
+
+    # 3. Every dependence estimate is a correlation inside its interval
+    r = rho[[c for c in rho.columns if not c.endswith("|n")]].astype("float32")
+    if len(r) and (r.abs() > 1.0 + 1e-6).to_numpy().any():
+        problems.append("pair rho outside [−1, 1]")
+    for col in ("rho", "lo", "hi", "rho_partial"):
+        v = dep[col].dropna()
+        if len(v) and not v.between(-1.0 - 1e-6, 1.0 + 1e-6).all():
+            problems.append(f"dep {col} outside [−1, 1]")
+    fin = dep.dropna(subset=["rho", "lo", "hi"])
+    if len(fin) and ((fin["lo"] > fin["rho"] + 1e-9) | (fin["rho"] > fin["hi"] + 1e-9)).any():
+        problems.append("a dep interval does not bracket its estimate")
+    r2 = one["r2"].dropna()
+    if len(r2) and not r2.between(0.0, 1.0 + 1e-9).all():
+        problems.append("R² outside [0, 1]")
+
+    # 4. The summary agrees with the tables
+    if stats["last_date"] != str(daily.index[-1].date()):
+        problems.append("candidate stats last_date != daily last")
+    board = pd.DataFrame(stats["board"]).set_index("candidate")
+    snap = daily.loc[daily.index[-1]].set_index("candidate")
+    err = (board["p_pres"].astype(float)
+           - snap.loc[board.index, "p_pres"].astype(float)).abs().max()
+    if err > 1e-5:
+        problems.append(f"board p_pres != daily snapshot (max |err| {err:.1e})")
+
+    # 5. Determinism: a pure function of the committed panels, and not stale
+    o1, o2 = ce.build_candidate(), ce.build_candidate()
+    if o1 is None or o2 is None:
+        problems.append("candidate build returned None")
+    else:
+        same = (json.dumps(o1["stats"], sort_keys=True) == json.dumps(o2["stats"], sort_keys=True)
+                and all(o1[k].equals(o2[k]) for k in ("daily", "share", "rho", "dep", "one")))
+        if not same:
+            problems.append("candidate build not deterministic (two rebuilds differ)")
+        fresh = o1["stats"]
+        if (fresh["last_date"] != stats["last_date"]
+                or any(fresh["races"][r]["H"] != stats["races"][r]["H"] for r in fresh["races"])):
+            problems.append(f"committed outputs stale: built {stats['last_date']}, "
+                            f"panels now end {fresh['last_date']}")
+
+    # 6. Git tracking
+    untracked = [k for k, path in CANDIDATE_PATHS.items()
+                 if path.exists() and not _tracked(path)]
+    if untracked:
+        problems.append(f"candidate files not tracked by git: {untracked}")
     return problems
 
 
@@ -465,6 +562,12 @@ def main(argv: list[str] | None = None) -> None:
             print(f"    - {prob}")
         if so_probs:
             bad["standoff"] = so_probs
+        ce_probs = candidate_sanity()
+        print(("✓ " if not ce_probs else "✗ ") + "candidate sanity")
+        for prob in ce_probs:
+            print(f"    - {prob}")
+        if ce_probs:
+            bad["candidate"] = ce_probs
     if bad:
         raise SystemExit(f"selfcheck problems: {list(bad)}")
     print("all checks passed")

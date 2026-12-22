@@ -423,17 +423,19 @@ def closing_quotes(trades: pd.DataFrame) -> pd.DataFrame:
 
 # ── the build ────────────────────────────────────────────────────────────────
 
-def build_standoff(ticks: pd.DataFrame
+def build_standoff(ticks: pd.DataFrame, now_utc: pd.Timestamp | None = None
                    ) -> tuple[pd.DataFrame, pd.DataFrame, pd.DataFrame, dict]:
     """Full-history trades of the run event → (daily frame, field pairs,
     sensitivity grid, stats). Every row is rebuilt from scratch: the whole
     history is ~20k trades, so there is no window logic to drift — the outputs
-    are a pure function of the committed tick cache."""
+    are a pure function of the committed tick cache, bar the calendar: the
+    NY day still running at build time is excluded (a day later it counts as
+    complete). `now_utc` pins that clock for reproducible rebuilds."""
     a_tkr, b_tkr = STANDOFF_PAIR["a"], STANDOFF_PAIR["b"]
     a_name = str(ticks.loc[ticks["market_ticker"] == a_tkr, "candidate"].iloc[-1])
     b_name = str(ticks.loc[ticks["market_ticker"] == b_tkr, "candidate"].iloc[-1])
 
-    last_completed = ix.last_completed_ny_date(ticks.index[-1])
+    last_completed = ix.last_completed_ny_date(ticks.index[-1], now_utc)
     tick_days = ticks.index.tz_convert(TZ).normalize().tz_localize(None)
     done = ticks.loc[tick_days <= last_completed]
     if done.empty:

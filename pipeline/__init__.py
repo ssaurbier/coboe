@@ -9,5 +9,5 @@ Entry points (see each module's docstring):
   python -m pipeline.selfcheck                  # sanity / idempotency checks
 
 Cross-contract analyses built on top of the committed caches: crossmarket.py
-(X28) and standoff.py (VRS) — both rebuilt by pipeline.update.
+(X28), standoff.py (VRS) and candidate.py (CE) — all rebuilt by pipeline.update.
 """

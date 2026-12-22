@@ -1,0 +1,560 @@
+{
+  "last_date": "2026-12-20",
+  "prev_date": "2026-12-19",
+  "n_days": 589,
+  "races": {
+    "D": {
+      "name": "Democratic primary",
+      "H": 4.399526,
+      "H_prev": 4.427902,
+      "eff": 21.10519,
+      "top1_share": 0.109518,
+      "top3_share": 0.258858,
+      "total_corr": 1.375154,
+      "n_priced": 87,
+      "n_liquid": 17
+    },
+    "R": {
+      "name": "Republican primary",
+      "H": 3.655299,
+      "H_prev": 3.577269,
+      "eff": 12.599535,
+      "top1_share": 0.14162,
+      "top3_share": 0.381106,
+      "total_corr": 1.320753,
+      "n_priced": 67,
+      "n_liquid": 10
+    },
+    "G": {
+      "name": "General election",
+      "H": 4.546413,
+      "H_prev": 4.546599,
+      "eff": 23.367204,
+      "top1_share": 0.091698,
+      "top3_share": 0.231167,
+      "total_corr": 1.394225,
+      "n_priced": 55,
+      "n_liquid": 11
+    }
+  },
+  "groups": {
+    "D": {
+      "name": "Democratic primary",
+      "candidates": [
+        "Jon Ossoff",
+        "Gavin Newsom",
+        "Pete Buttigieg",
+        "Kamala Harris",
+        "Josh Shapiro",
+        "Andy Beshear",
+        "J.B. Pritzker",
+        "Raphael Warnock"
+      ],
+      "a": null,
+      "b": null,
+      "pairs": 28
+    },
+    "R": {
+      "name": "Republican primary",
+      "candidates": [
+        "J.D. Vance",
+        "Marco Rubio",
+        "Ron DeSantis",
+        "Tucker Carlson",
+        "Glenn Youngkin",
+        "Donald J. Trump",
+        "Donald J. Trump Jr.",
+        "Mike Pence"
+      ],
+      "a": null,
+      "b": null,
+      "pairs": 28
+    },
+    "G": {
+      "name": "General election",
+      "candidates": [
+        "Jon Ossoff",
+        "Marco Rubio",
+        "Gavin Newsom",
+        "J.D. Vance",
+        "Ron DeSantis",
+        "Pete Buttigieg",
+        "Kamala Harris",
+        "Josh Shapiro"
+      ],
+      "a": null,
+      "b": null,
+      "pairs": 28
+    },
+    "X": {
+      "name": "Across parties",
+      "candidates": [
+        "Jon Ossoff",
+        "Gavin Newsom",
+        "Pete Buttigieg",
+        "Kamala Harris",
+        "Josh Shapiro",
+        "Andy Beshear",
+        "J.D. Vance",
+        "Marco Rubio",
+        "Ron DeSantis",
+        "Tucker Carlson",
+        "Glenn Youngkin",
+        "Donald J. Trump"
+      ],
+      "a": [
+        "Jon Ossoff",
+        "Gavin Newsom",
+        "Pete Buttigieg",
+        "Kamala Harris",
+        "Josh Shapiro",
+        "Andy Beshear"
+      ],
+      "b": [
+        "J.D. Vance",
+        "Marco Rubio",
+        "Ron DeSantis",
+        "Tucker Carlson",
+        "Glenn Youngkin",
+        "Donald J. Trump"
+      ],
+      "pairs": 36
+    }
+  },
+  "strongest": {
+    "D": {
+      "rival": {
+        "a": "Jon Ossoff",
+        "b": "Kamala Harris",
+        "rho": -0.3393,
+        "lo": -0.537888,
+        "hi": -0.032615,
+        "n": 180
+      },
+      "ally": {
+        "a": "Pete Buttigieg",
+        "b": "Kamala Harris",
+        "rho": 0.423662,
+        "lo": 0.067546,
+        "hi": 0.651317,
+        "n": 180
+      }
+    },
+    "R": {
+      "rival": {
+        "a": "J.D. Vance",
+        "b": "Ron DeSantis",
+        "rho": -0.438264,
+        "lo": -0.61615,
+        "hi": -0.068451,
+        "n": 180
+      },
+      "ally": {
+        "a": "Ron DeSantis",
+        "b": "Glenn Youngkin",
+        "rho": 0.204257,
+        "lo": -0.060454,
+        "hi": 0.337201,
+        "n": 180
+      }
+    },
+    "G": {
+      "rival": {
+        "a": "J.D. Vance",
+        "b": "Ron DeSantis",
+        "rho": -0.318613,
+        "lo": -0.488125,
+        "hi": -0.016433,
+        "n": 180
+      },
+      "ally": {
+        "a": "Jon Ossoff",
+        "b": "Ron DeSantis",
+        "rho": 0.231511,
+        "lo": -0.156979,
+        "hi": 0.466207,
+        "n": 180
+      }
+    },
+    "X": {
+      "rival": {
+        "a": "Kamala Harris",
+        "b": "Ron DeSantis",
+        "rho": -0.454166,
+        "lo": -0.645827,
+        "hi": -0.016815,
+        "n": 180
+      },
+      "ally": {
+        "a": "Jon Ossoff",
+        "b": "Ron DeSantis",
+        "rho": 0.551142,
+        "lo": -0.113934,
+        "hi": 0.749113,
+        "n": 180
+      }
+    }
+  },
+  "board": [
+    {
+      "candidate": "Jon Ossoff",
+      "party": "Dem",
+      "p_nom": 0.221705,
+      "p_pres": 0.155,
+      "q": 0.699126,
+      "bits_nom": 2.173285,
+      "bits_gn": 0.516375,
+      "bits_pres": 2.68966,
+      "carried_nom": 0.481829,
+      "carried_pres": 0.416897,
+      "change": -0.005,
+      "thin": false
+    },
+    {
+      "candidate": "Marco Rubio",
+      "party": "Rep",
+      "p_nom": 0.199871,
+      "p_pres": 0.0965,
+      "q": 0.482811,
+      "bits_nom": 2.322857,
+      "bits_gn": 1.05047,
+      "bits_pres": 3.373327,
+      "carried_nom": 0.464272,
+      "carried_pres": 0.325526,
+      "change": 0.0,
+      "thin": false
+    },
+    {
+      "candidate": "Gavin Newsom",
+      "party": "Dem",
+      "p_nom": 0.122456,
+      "p_pres": 0.088,
+      "q": 0.718627,
+      "bits_nom": 3.029667,
+      "bits_gn": 0.476685,
+      "bits_pres": 3.506353,
+      "carried_nom": 0.371,
+      "carried_pres": 0.308559,
+      "change": 0.0005,
+      "thin": false
+    },
+    {
+      "candidate": "J.D. Vance",
+      "party": "Rep",
+      "p_nom": 0.289298,
+      "p_pres": 0.087,
+      "q": 0.300728,
+      "bits_nom": 1.789371,
+      "bits_gn": 1.73347,
+      "bits_pres": 3.522841,
+      "carried_nom": 0.517662,
+      "carried_pres": 0.306487,
+      "change": -0.001,
+      "thin": false
+    },
+    {
+      "candidate": "Ron DeSantis",
+      "party": "Rep",
+      "p_nom": 0.150448,
+      "p_pres": 0.0495,
+      "q": 0.329017,
+      "bits_nom": 2.732662,
+      "bits_gn": 1.603766,
+      "bits_pres": 4.336428,
+      "carried_nom": 0.411124,
+      "carried_pres": 0.214653,
+      "change": -0.0015,
+      "thin": false
+    },
+    {
+      "candidate": "Pete Buttigieg",
+      "party": "Dem",
+      "p_nom": 0.077534,
+      "p_pres": 0.048,
+      "q": 0.619083,
+      "bits_nom": 3.689025,
+      "bits_gn": 0.691796,
+      "bits_pres": 4.380822,
+      "carried_nom": 0.286025,
+      "carried_pres": 0.210279,
+      "change": 0.0,
+      "thin": false
+    },
+    {
+      "candidate": "Kamala Harris",
+      "party": "Dem",
+      "p_nom": 0.057863,
+      "p_pres": 0.043,
+      "q": 0.74314,
+      "bits_nom": 4.111225,
+      "bits_gn": 0.428295,
+      "bits_pres": 4.53952,
+      "carried_nom": 0.237886,
+      "carried_pres": 0.195199,
+      "change": -0.0005,
+      "thin": false
+    },
+    {
+      "candidate": "J.B. Pritzker",
+      "party": "Dem",
+      "p_nom": 0.044131,
+      "p_pres": 0.032,
+      "q": 0.72512,
+      "bits_nom": 4.502075,
+      "bits_gn": 0.463709,
+      "bits_pres": 4.965784,
+      "carried_nom": 0.198679,
+      "carried_pres": 0.158905,
+      "change": 0.001,
+      "thin": false
+    },
+    {
+      "candidate": "Josh Shapiro",
+      "party": "Dem",
+      "p_nom": 0.052954,
+      "p_pres": 0.0315,
+      "q": 0.594854,
+      "bits_nom": 4.239111,
+      "bits_gn": 0.749394,
+      "bits_pres": 4.988504,
+      "carried_nom": 0.224479,
+      "carried_pres": 0.157138,
+      "change": -0.0005,
+      "thin": false
+    },
+    {
+      "candidate": "Raphael Warnock",
+      "party": "Dem",
+      "p_nom": 0.039236,
+      "p_pres": 0.031,
+      "q": 0.790092,
+      "bits_nom": 4.671681,
+      "bits_gn": 0.339907,
+      "bits_pres": 5.011588,
+      "carried_nom": 0.183298,
+      "carried_pres": 0.155359,
+      "change": 0.001,
+      "thin": false
+    },
+    {
+      "candidate": "Andy Beshear",
+      "party": "Dem",
+      "p_nom": 0.0456,
+      "p_pres": 0.029,
+      "q": 0.635963,
+      "bits_nom": 4.454818,
+      "bits_gn": 0.652985,
+      "bits_pres": 5.107803,
+      "carried_nom": 0.20314,
+      "carried_pres": 0.148126,
+      "change": -0.0,
+      "thin": false
+    },
+    {
+      "candidate": "Mark Kelly",
+      "party": "Dem",
+      "p_nom": 0.031417,
+      "p_pres": 0.025,
+      "q": 0.795743,
+      "bits_nom": 4.992303,
+      "bits_gn": 0.329625,
+      "bits_pres": 5.321928,
+      "carried_nom": 0.156844,
+      "carried_pres": 0.133048,
+      "change": 0.0005,
+      "thin": false
+    },
+    {
+      "candidate": "Wes Moore",
+      "party": "Dem",
+      "p_nom": 0.030441,
+      "p_pres": 0.014,
+      "q": 0.459905,
+      "bits_nom": 5.037836,
+      "bits_gn": 1.120593,
+      "bits_pres": 6.158429,
+      "carried_nom": 0.153357,
+      "carried_pres": 0.086218,
+      "change": -0.001,
+      "thin": false
+    },
+    {
+      "candidate": "Rahm Emanuel",
+      "party": "Dem",
+      "p_nom": 0.021671,
+      "p_pres": 0.012,
+      "q": 0.553725,
+      "bits_nom": 5.528064,
+      "bits_gn": 0.852758,
+      "bits_pres": 6.380822,
+      "carried_nom": 0.119801,
+      "carried_pres": 0.07657,
+      "change": 0.0,
+      "thin": false
+    },
+    {
+      "candidate": "Tucker Carlson",
+      "party": "Rep",
+      "p_nom": 0.025485,
+      "p_pres": 0.008,
+      "q": 0.31391,
+      "bits_nom": 5.294208,
+      "bits_gn": 1.671576,
+      "bits_pres": 6.965784,
+      "carried_nom": 0.134923,
+      "carried_pres": 0.055726,
+      "change": 0.0005,
+      "thin": false
+    },
+    {
+      "candidate": "Glenn Youngkin",
+      "party": "Rep",
+      "p_nom": 0.021654,
+      "p_pres": 0.008,
+      "q": 0.369449,
+      "bits_nom": 5.529232,
+      "bits_gn": 1.436552,
+      "bits_pres": 6.965784,
+      "carried_nom": 0.119729,
+      "carried_pres": 0.055726,
+      "change": 0.0,
+      "thin": false
+    },
+    {
+      "candidate": "Gretchen Whitmer",
+      "party": "Dem",
+      "p_nom": 0.004745,
+      "p_pres": 0.007,
+      "q": null,
+      "bits_nom": 7.719447,
+      "bits_gn": null,
+      "bits_pres": 7.158429,
+      "carried_nom": 0.036627,
+      "carried_pres": 0.050109,
+      "change": -0.001,
+      "thin": true
+    },
+    {
+      "candidate": "Alexandria Ocasio-Cortez",
+      "party": "Dem",
+      "p_nom": 0.008109,
+      "p_pres": 0.007,
+      "q": null,
+      "bits_nom": 6.946342,
+      "bits_gn": null,
+      "bits_pres": 7.158429,
+      "carried_nom": 0.056325,
+      "carried_pres": 0.050109,
+      "change": 0.001,
+      "thin": true
+    },
+    {
+      "candidate": "Donald J. Trump",
+      "party": "Rep",
+      "p_nom": 0.011181,
+      "p_pres": 0.0055,
+      "q": null,
+      "bits_nom": 6.482838,
+      "bits_gn": null,
+      "bits_pres": 7.506353,
+      "carried_nom": 0.072483,
+      "carried_pres": 0.041285,
+      "change": -0.0005,
+      "thin": true
+    },
+    {
+      "candidate": "Tulsi Gabbard",
+      "party": "Rep",
+      "p_nom": 0.003662,
+      "p_pres": 0.005,
+      "q": null,
+      "bits_nom": 8.09314,
+      "bits_gn": null,
+      "bits_pres": 7.643856,
+      "carried_nom": 0.029637,
+      "carried_pres": 0.038219,
+      "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Michelle Obama",
+      "party": "Dem",
+      "p_nom": 0.007627,
+      "p_pres": 0.005,
+      "q": null,
+      "bits_nom": 7.03467,
+      "bits_gn": null,
+      "bits_pres": 7.643856,
+      "carried_nom": 0.053653,
+      "carried_pres": 0.038219,
+      "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Donald J. Trump Jr.",
+      "party": "Rep",
+      "p_nom": 0.007406,
+      "p_pres": 0.004,
+      "q": null,
+      "bits_nom": 7.077153,
+      "bits_gn": null,
+      "bits_pres": 7.965784,
+      "carried_nom": 0.052411,
+      "carried_pres": 0.031863,
+      "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Jamie Dimon",
+      "party": "Dem",
+      "p_nom": 0.000934,
+      "p_pres": 0.001,
+      "q": null,
+      "bits_nom": 10.064337,
+      "bits_gn": null,
+      "bits_pres": 9.965784,
+      "carried_nom": 0.0094,
+      "carried_pres": 0.009966,
+      "change": -0.001,
+      "thin": true
+    },
+    {
+      "candidate": "Vivek Ramaswamy",
+      "party": "Rep",
+      "p_nom": 0.000895,
+      "p_pres": 0.001,
+      "q": null,
+      "bits_nom": 10.125116,
+      "bits_gn": null,
+      "bits_pres": 9.965784,
+      "carried_nom": 0.009066,
+      "carried_pres": 0.009966,
+      "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Stephen A. Smith",
+      "party": "Dem",
+      "p_nom": 0.002356,
+      "p_pres": 0.001,
+      "q": null,
+      "bits_nom": 8.729337,
+      "bits_gn": null,
+      "bits_pres": 9.965784,
+      "carried_nom": 0.020568,
+      "carried_pres": 0.009966,
+      "change": -0.001,
+      "thin": true
+    }
+  ],
+  "windows": [
+    "6m",
+    "1y",
+    "All"
+  ],
+  "default_window": "6m",
+  "min_pair": 120,
+  "trail": 180,
+  "q_min_p": 0.02,
+  "conf": 0.9
+}

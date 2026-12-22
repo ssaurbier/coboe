@@ -6,7 +6,7 @@
 | **Owner** | Steven Saurbier |
 | **Status** | Approved — build in progress |
 | **Date** | 2026-12-13 |
-| **Related** | [specs/decision-tree.md](specs/decision-tree.md), [specs/tech-spec-2-r28vix-g28vix.md](specs/tech-spec-2-r28vix-g28vix.md), [specs/tech-spec-3-daily-updates.md](specs/tech-spec-3-daily-updates.md), [specs/tech-spec-4-deployment.md](specs/tech-spec-4-deployment.md), [specs/tech-spec-5-combined-page.md](specs/tech-spec-5-combined-page.md) |
+| **Related** | [specs/decision-tree.md](specs/decision-tree.md), [specs/tech-spec-2-r28vix-g28vix.md](specs/tech-spec-2-r28vix-g28vix.md), [specs/tech-spec-3-daily-updates.md](specs/tech-spec-3-daily-updates.md), [specs/tech-spec-4-deployment.md](specs/tech-spec-4-deployment.md), [specs/tech-spec-5-combined-page.md](specs/tech-spec-5-combined-page.md), [specs/tech-spec-6-candidate-entropy.md](specs/tech-spec-6-candidate-entropy.md) |
 
 ---
 
@@ -22,6 +22,7 @@ Kalshi events that define the race:
 | **R28VIX** | 2028 Republican presidential primary | `KXPRESNOMR-28` | Uncertainty of the Republican nomination |
 | **G28VIX** | Next presidential election (person) | `KXPRESPERSON-28` | Uncertainty of the general-election winner (all parties) |
 | **VRS** | 2028 Republican "will run" contracts (Vance, Rubio) | `KX2028RRUN-28` | Joint odds of the two announcement decisions: both / only Vance / only Rubio / neither |
+| **CE** | the three races together, candidate by candidate | — (built from the three panels above) | Each candidate's bits and the suspense they carry; who moves with whom |
 
 Each index aggregates the full field of candidate contracts — every trade price
 is a risk-neutral probability — into model-free readings, exactly the way the
@@ -72,6 +73,7 @@ with an explicit unlisted residual `1 − Σ pᵢ` when `Σ pᵢ < 1`):
 | `*-T30` / `*-T7` | `EWMA_k(4·JSD_bits) / (H_bits / (T − t))` | Information Tempo (× steady-state martingale pace to resolution) |
 | `X28` (Cross-Market) | `H(Winner) = H(Bloc) + H(Cand \| Bloc)` & `D_KL(p̂_{G\|Party} \|\| p̂_Primary)` | Party-vs-Primary decomposition & per-party Electability Divergence |
 | `VRS` (Standoff) | `P(A∩B) = Φ₂(Φ⁻¹(P_V), Φ⁻¹(P_R); ρ̂)`, `ρ̂` = tetrachoric correlation of the two contracts' daily probit innovations | The 2×2 joint of two non-exclusive "will run" decisions; Fréchet bounds, block-bootstrap 90% intervals, field-level and ten-estimator robustness |
+| `CE` (Candidate Entropy) | `PRES = NOM + GEN\|NOM` in bits (`−log₂ P(pres) = −log₂ P(nom) − log₂ P(pres\|nom)`), suspense carried `p̂ᵢ · bitsᵢ` (sums to `H`), raw / partial `ρ̂` and `R²` of daily probit innovations | Per-candidate information budget, each candidate's share of a race's entropy, and the co-movement of candidates' odds |
 | `entropy_bits` | `H(p̂) / ln 2` (with effective field `¹D = 2^H`, contenders `²D`) | Raw Shannon entropy in bits — KL martingale information budget |
 | `n_priced` | count of candidates with `p > 0` | Breadth of the active listed field |
 
@@ -157,6 +159,26 @@ event's full tick cache are committed under `standoff/`; `pipeline.selfcheck`
 verifies the copula identities, the Fréchet envelope, 2×2 bookkeeping,
 determinism and git tracking.
 
+### F7 — Candidate Entropy tab (CE)
+A tab between Cross-Market and Standoff, "Candidate Entropy", that does what
+X28 does per party for each candidate. Four views: **CE-PATH** (a candidate's
+bits over time — presidency, nomination, general-given-nomination, suspense
+carried, or the odds themselves — for up to 16 candidates at once, default
+the top six), **CE-SHARE** (a race's suspense stacked by candidate; the top
+edge is the race's entropy), **CE-DEP** (a pair grid of dependence among the
+eight most liquid candidates per race and the leading six Democrats against
+the six leading Republicans, raw or partial, with block-bootstrap 90%
+intervals and each pair's history) and **CE-ONE** (what moves a candidate:
+one-vs-field R² and each other candidate's partial link). The tab's header
+shows each race's entropy in bits with its daily change, its readout the
+effective number of candidates, the leaders' share and the total correlation,
+and its board every candidate's odds and bits. Pipeline: `pipeline/candidate.py`,
+built from the three committed panels with no new pulls, refreshed by the same
+daily cron; outputs committed under `candidate/`; `pipeline.selfcheck` checks
+the bit identity, that the shares sum to the entropy, determinism and git
+tracking. *(Added 2026-12-22, decision D20.)*
+[spec 6](specs/tech-spec-6-candidate-entropy.md)
+
 ## 6. Success criteria
 
 1. `pipeline/selfcheck.py` parity: D28VIX rebuilt from local raw data matches the
@@ -166,8 +188,9 @@ determinism and git tracking.
    trade totals consistent with API `volume_fp`, dates current).
 3. The daily-update job is **idempotent** (second run → zero diff) and its
    GitHub Actions workflow lands a fresh-data commit when manually dispatched.
-4. The public URL loads for a logged-out visitor; all four tabs render and
-   interact correctly (zoom / reading / scale / legend toggles / download);
+4. The public URL loads for a logged-out visitor; all five tabs render and
+   interact correctly (zoom / reading / scale / legend toggles / download /
+   the Candidate Entropy tab's four views);
    charts show volume bars, rangesliders, and current annotations.
 5. Repo stays small (committed data < ~10 MB); no secrets or credentials in the
    repo; raw 600 MB trade CSVs excluded from git.
@@ -183,6 +206,7 @@ determinism and git tracking.
   has placeholders ("v2") for these; deferred again.
 - No additional races or index families — the pipeline is parametrized, so
   adding a market should be a config entry + bootstrap, but none are added now.
+  (The Candidate Entropy tab, F7, was added afterwards on request.)
 - No prediction or aggregation beyond what the markets themselves imply.
 
 ## 8. Risks & mitigations
@@ -201,6 +225,7 @@ determinism and git tracking.
 
 - Compare mode (overlay two indices) — the legacy code's "v2" placeholder.
 - Critical-period shading toggle (already wired in legacy code, off by default).
-- Per-candidate probability charts (the notebook's cell-17 style) per tab.
+- Per-candidate probability charts (the notebook's cell-17 style) per tab —
+  delivered 2026-12-22 as the Candidate Entropy tab (F7).
 - Party sub-indices for G28VIX (the API's `subtitle` field carries party tags).
 - More races: any Kalshi multi-candidate event is a config entry away.

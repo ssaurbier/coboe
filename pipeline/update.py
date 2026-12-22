@@ -18,7 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import pandas as pd
 
-from . import cache, crossmarket, kalshi, standoff
+from . import cache, candidate, crossmarket, kalshi, standoff
 from . import index as ix
 from . import outputs
 from .config import HOURLY_TAIL_DAYS, MARKETS, TZ, Market
@@ -277,6 +277,11 @@ def main(argv: list[str] | None = None) -> None:
         standoff.build_and_write()
     except Exception as e:                          # noqa: BLE001
         print(f"standoff: FAILED {type(e).__name__}: {e}")
+    # Refresh the per-candidate bits & co-movement (the same three panels)
+    try:
+        candidate.build_and_write()
+    except Exception as e:                          # noqa: BLE001
+        print(f"candidate: FAILED {type(e).__name__}: {e}")
     print(f"done · {kalshi.rate_report()}")
 
 

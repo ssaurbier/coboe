@@ -132,6 +132,21 @@ CROSSMARKET_PATHS = {
     "stats": CROSSMARKET_DIR / "db_crossmarket_stats.json",
 }
 
+# ── Candidate Entropy (CE) ────────────────────────────────────────────────────
+# Per-candidate readings built from the three committed daily panels (no event
+# of its own, no extra pulls): bits to the presidency by stage, the entropy each
+# candidate carries, and the co-movement of candidates' odds. Compact outputs
+# only (D6); rebuilt by the daily update like the cross-market table.
+CANDIDATE_DIR = REPO_ROOT / "candidate" / "data"
+CANDIDATE_PATHS = {
+    "daily": CANDIDATE_DIR / "db_candidate_daily.parquet",   # one row per candidate-day
+    "share": CANDIDATE_DIR / "db_candidate_share.parquet",   # entropy carried, wide, per race
+    "rho":   CANDIDATE_DIR / "db_candidate_rho.parquet",     # pair ρ̂ over time, wide
+    "dep":   CANDIDATE_DIR / "db_candidate_dep.parquet",     # ρ̂ per estimation window, long
+    "one":   CANDIDATE_DIR / "db_candidate_one.parquet",     # one-vs-the-field R², long
+    "stats": CANDIDATE_DIR / "db_candidate_stats.json",
+}
+
 # ── Vance–Rubio Standoff (VRS) ───────────────────────────────────────────────
 # One Kalshi event of NON-mutually-exclusive binary contracts ("announces a
 # 2028 Republican presidential campaign before Jan 1, 2028"): each YES price is
