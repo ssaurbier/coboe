@@ -124,11 +124,16 @@ file `app/coboe_dashboard.py`, Python 3.13, requirements pinned).
 
 ### F5 — One page, all indices
 A single page with a **family strip** (all three indices' last values + daily
-change, always visible) and **tabs per market** (D28VIX / R28VIX / G28VIX). Each
-tab is a full panel: quote strip (last / change / high / low / open / prev
-close), zoom pills (1D … All), variant dropdown (E / V / RV30 / RV7),
-Linear/Log scale, CSV download, interactive chart with volume bars and
-rangeslider, index readout grid, and per-market fine print.
+change, always visible) and **one Volatility Indices tab** that charts D28VIX,
+R28VIX and G28VIX together: the same reading (E / V / RV30 / RV7 / T30 / T7)
+for every race on one scale, under one set of controls — zoom pills (1D … All),
+reading dropdown, Linear/Log scale, CSV download — and a **toggle-able legend**
+(the three indices' swatches are switches: an unticked index leaves the chart
+and the download). The tab is a full panel: quote table (one row per index:
+last / change / open / high / low / prev close / last updated), interactive
+chart with pooled volume bars and rangeslider, a readout table (one column per
+index), and fine print covering all three indices. *(Originally three
+per-market tabs — consolidated 2026-12-22, decision D19.)*
 [spec 5](specs/tech-spec-5-combined-page.md)
 
 ### F6 — Vance & Rubio Standoff tab (VRS)
@@ -161,9 +166,9 @@ determinism and git tracking.
    trade totals consistent with API `volume_fp`, dates current).
 3. The daily-update job is **idempotent** (second run → zero diff) and its
    GitHub Actions workflow lands a fresh-data commit when manually dispatched.
-4. The public URL loads for a logged-out visitor; all three tabs render and
-   interact correctly (zoom / variant / scale / download); charts show volume
-   bars, rangesliders, and current annotations.
+4. The public URL loads for a logged-out visitor; all four tabs render and
+   interact correctly (zoom / reading / scale / legend toggles / download);
+   charts show volume bars, rangesliders, and current annotations.
 5. Repo stays small (committed data < ~10 MB); no secrets or credentials in the
    repo; raw 600 MB trade CSVs excluded from git.
 

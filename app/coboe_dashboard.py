@@ -1,11 +1,14 @@
 """CoBOE — Political Index Dashboard (the deployed page).
 
-One page, three CoBOE volatility indices — D28VIX (2028 Democratic
+One page. The three CoBOE volatility indices — D28VIX (2028 Democratic
 presidential primary), R28VIX (2028 Republican presidential primary), and
-G28VIX (next presidential election) — rendered as tabs, with a family strip
-showing every index's last value + daily change above them. Each tab is a
-full panel: quote strip, interactive chart with volume bars, readout grid,
-and per-market fine print.
+G28VIX (next presidential election) — share one tab and one chart: the same
+reading for every race at once, under one set of controls, with the legend
+switching each index on or off. Beside it: Cross-Market (X28) and Vance–Rubio
+Standoff (VRS) tabs, and About. A family strip showing every index's last
+value + daily change sits above them all. The chart tab is a full panel:
+quote table, interactive chart with volume bars, readout table, and fine
+print.
 
 Data comes from the committed per-market caches (built by
 `python -m pipeline.bootstrap`, refreshed daily by `python -m pipeline.update`
@@ -68,6 +71,10 @@ GRID = "#E6E6E6"
 SLIDER_BG = "#E6EBF5"
 SLIDER_BORDER = "#CCD6EB"
 VOL_BAR = "#9FB1CC"
+CRIMSON = "#C62828"
+# each race's line colour, wherever the three are drawn together (chart tab,
+# X28's Weighted Repricing Rate): Democrat blue, Republican red, general green
+IX_COLORS = {"d28vix": BLUE, "r28vix": CRIMSON, "g28vix": GREEN}
 
 st.set_page_config(
     page_title="CoBOE Global Indices: Political Index Dashboard",
@@ -134,17 +141,17 @@ def load_standoff():
     return df, pairs, sens, stats
 
 
-def variants(m) -> dict[str, tuple[str, bool]]:
-    """Variant menu: display label → (column, has intraday hourly data?)."""
-    ix = m.index_name
-    return {
-        f"{ix}-E · Shannon dispersion (Field Openness)": (f"{ix}_E", True),
-        f"{ix}-V · Gini–Simpson variance (Frontrunner(s)-ness)": (f"{ix}_V", True),
-        f"{ix}-RV30 · 30d Fisher-Rao velocity (repricing speed)": (f"{ix}_RV30", False),
-        f"{ix}-RV7 · 7d Fisher-Rao velocity (repricing speed)": (f"{ix}_RV7", False),
-        f"{ix}-T30 · 30d information tempo (weighted repricing speed)": (f"{ix}_T30", False),
-        f"{ix}-T7 · 7d fast information tempo (weighted repricing speed)": (f"{ix}_T7", False),
-    }
+# ── chart readings, shared by every index ────────────────────────────────────
+# label → (column suffix, has intraday hourly data?): an index's column is
+# f"{index_name}_{suffix}", and only E and V are built hourly (D9)
+VARIANTS: dict[str, tuple[str, bool]] = {
+    "E · Shannon dispersion (Field Openness)": ("E", True),
+    "V · Gini–Simpson variance (Frontrunner(s)-ness)": ("V", True),
+    "RV30 · 30d Fisher-Rao velocity (repricing speed)": ("RV30", False),
+    "RV7 · 7d Fisher-Rao velocity (repricing speed)": ("RV7", False),
+    "T30 · 30d information tempo (weighted repricing speed)": ("T30", False),
+    "T7 · 7d fast information tempo (weighted repricing speed)": ("T7", False),
+}
 
 
 # ── css skin ─────────────────────────────────────────────────────────────────
@@ -334,6 +341,22 @@ div[data-testid="stRadioGroup"] > div { padding: 0 !important; margin: 0 !import
 .lg-bar { width: 10px; height: 8px; background: VOLBAR_X; opacity: .75;
           display: inline-block; }
 
+/* ── legend switches (the chart tab's index toggles) ─────────────────── */
+/* each index's checkbox IS its legend entry: the line swatch precedes the
+   name, and an unticked index fades like a series that is off the chart */
+[class*="st-key-show_"] { margin: 0; }
+[class*="st-key-show_"] label p {
+    display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+}
+[class*="st-key-show_"] label p::before {
+    content: ""; width: 18px; height: 2px; flex: none; background: var(--c);
+}
+.st-key-show_d28vix label p { --c: BLUE_X; }
+.st-key-show_r28vix label p { --c: CRIMSON_X; }
+.st-key-show_g28vix label p { --c: GREEN_X; }
+[class*="st-key-show_"]:has(input:not(:checked)) label p { color: #b4b8c3; }
+[class*="st-key-show_"]:has(input:not(:checked)) label p::before { opacity: .35; }
+
 /* ── variant dropdown ────────────────────────────────────────────────── */
 div[data-testid="stSelectbox"] { max-width: 390px; }
 div[data-testid="stSelectbox"] [role="group"][data-rac] {
@@ -368,6 +391,46 @@ div[data-testid="stSelectbox"] input[type="text"] {
 .readout-note {
     font: 400 12px/1.7 'Open Sans', sans-serif; color: #8d93a3; margin-top: 8px;
 }
+.readout-cols { display: flex; gap: 28px; margin-top: 10px; }
+.readout-cols > div { flex: 1 1 0; min-width: 0; }
+
+/* ── chart tab: quote + readout tables ───────────────────────────────── */
+/* one row (quotes) or column (readout) per index, so the races read across
+   or down instead of three panels deep */
+.ix-tbl {
+    width: 100%; border-collapse: collapse;
+    font: 400 13px/1.5 'Open Sans', sans-serif; color: INK_X;
+}
+.ix-tbl th {
+    text-align: right; font-weight: 600; color: NAVYTEXT_X; font-size: 12px;
+    border-bottom: 2px solid GRID_X; padding: 6px 14px 6px 0; white-space: nowrap;
+}
+.ix-tbl th.l { text-align: left; }
+.ix-tbl th .lg-line { width: 18px; height: 2px; margin-right: 7px;
+                      vertical-align: middle; }
+.ix-tbl td {
+    text-align: right; padding: 6px 14px 6px 0; white-space: nowrap;
+    border-bottom: 1px solid #f0f0f0;
+}
+.ix-tbl th:last-child, .ix-tbl td:last-child { padding-right: 0; }
+.ix-tbl td.l {
+    text-align: left; font: 400 12.5px/1.5 'Open Sans', sans-serif; color: #6b7280;
+}
+.ix-tbl td.l.ix {
+    font: 600 14px Inter, sans-serif; color: NAVYTEXT_X;
+    white-space: nowrap;
+}
+.ix-tbl td.l.ix .lg-line { width: 18px; height: 2px; margin-right: 8px;
+                           vertical-align: middle; }
+.ix-tbl td.up { color: GREEN_X; }
+.ix-tbl td.down { color: REDTEXT_X; }
+.quote-tbl { margin-bottom: 18px; }
+.quote-tbl td { font: 400 13.5px/1.5 'Open Sans', sans-serif; }
+.quote-tbl td.big { font: 600 20px/1.3 Inter, sans-serif; }
+.quote-tbl td.chg { font: 600 13.5px/1.5 'Open Sans', sans-serif; }
+.quote-tbl td:last-child { font-size: 12px; color: #8d93a3; }
+.readout-tbl td { font: 600 15px/1.4 Inter, sans-serif; }
+.readout-tbl tr:last-child td { border-bottom: none; }
 .elect-wrap {
     display: grid; grid-template-columns: 1fr 1fr; gap: 24px;
     margin-top: 16px;
@@ -450,8 +513,7 @@ div[data-testid="stSelectbox"] input[type="text"] {
 }
 .vrs-sub { font: 400 11.5px/1.4 'Open Sans', sans-serif; color: #8d93a3; margin: 0 0 2px; }
 .robust-tbl td.lbl { white-space: normal; }
-/* six tabs must share one row: Streamlit's default 14px labels overflow the
-   1104px content width by a few px and push "About" behind the scroll arrow */
+/* tab labels at 13px (sized for a six-tab bar; kept so the bar stays compact) */
 div[data-testid="stTabs"] [role="tab"] p { font-size: 13px; }
 /* every tab: the variant selectbox fills its column, and the scale and download
    controls hug the right edge of their rows */
@@ -470,8 +532,8 @@ div[data-testid="stHorizontalBlock"]:has([class*="st-key-scale_"]) > div[data-te
 st.markdown(
     "<style>"
     + css(NAVY=NAVY, NAVYTEXT=NAVY_TEXT, GRAYCARD=GRAY_CARD, REDBG=RED_BG,
-          REDTEXT=RED_TEXT, GREEN=GREEN, BLUE=BLUE, INK=INK, GRID=GRID,
-          VOLBAR=VOL_BAR)
+          REDTEXT=RED_TEXT, GREEN=GREEN, BLUE=BLUE, CRIMSON=CRIMSON, INK=INK,
+          GRID=GRID, VOLBAR=VOL_BAR)
     + "</style>",
     unsafe_allow_html=True,
 )
@@ -533,7 +595,7 @@ def fam_strip() -> None:
 fam_strip()
 
 
-# ── one full market panel (a tab's content) ────────────────────────────────
+# ── one index's slice of a zoom + reading (the chart tab plots one per index) ─
 def window(frames, ix_name: str, zoom: str, col: str, hourly_ok: bool):
     """(index series, volume series, x0, x1, freq) for a zoom + variant."""
     daily, hourly, vol_daily, vol_hourly = frames
@@ -640,141 +702,231 @@ def _ref_line(fig: go.Figure, y: float, text: str, log_bounds=None) -> None:
                            yshift=-3 if below else 3, font=dict(size=10, color="#666"))
 
 
-def render_market_panel(key: str) -> None:
-    m = MARKETS[key]
-    data = load_market(key)
-    if data is None:
-        st.info(f"{m.index_name} ({RACE_BLURB[key]}) is bootstrapping — "
-                f"its panel appears once its data lands in the repo.")
-        return
-    daily, hourly, vol_daily, vol_hourly, S = data
-    frames = (daily, hourly, vol_daily, vol_hourly)
-    ix = m.index_name
-    VARIANTS = variants(m)
-    last_tick = pd.Timestamp(S["last_tick"]).strftime("%Y-%m-%d T: %H:%M:%S")
-    eff_f = S.get("eff_field", float(np.exp(S["entropy_bits"] * np.log(2.0))))
-    eff_c = S.get("eff_contenders", 1.0 / max(1.0 - S[f"{ix}_V"] / 100.0, 1e-9))
+def _rgba(hex_color: str, alpha: float) -> str:
+    h = hex_color.lstrip("#")
+    return f"rgba({int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}, {alpha})"
 
-    # panel: index name + quote strip
-    chg_cls = "qcard-down" if S["change"] < 0 else "qcard-up"
-    chg_label = "Intraday Change:" if S.get("has_live_intraday") else "1D Change:"
+
+def _spread_tags(ys_px: list[float], plot_px: float = 350.0, tag_px: float = 21.0,
+                 off: float = 8.0, gap: float = 2.0) -> list[float]:
+    """Paper-fraction heights for a column of end-tags (value labels at the end
+    of a line) whose lines end at the given plot-pixel heights.
+
+    Each tag sits just above its own line; wherever two would overlap they are
+    relaxed apart (half each), and all stay inside the plot. A tag is ≈21px
+    tall and the main plot area ≈371px (the 470px figure less margins, the
+    range slider and the date axis); 350px is assumed so the pitch errs on the
+    wide side. Paper coordinates dodge the log-axis annotation quirk.
+    """
+    pitch, lo_lim, hi_lim = tag_px + gap, tag_px / 2 + 1.0, plot_px - tag_px / 2 - 1.0
+    order = sorted(range(len(ys_px)), key=lambda i: ys_px[i])
+    pos = [min(max(ys_px[i] + off + tag_px / 2, lo_lim), hi_lim) for i in order]
+    for _ in range(10):                          # relax overlapping neighbours apart, half each
+        for j in range(1, len(pos)):
+            over = pos[j - 1] + pitch - pos[j]
+            if over > 0:
+                pos[j - 1] -= over / 2
+                pos[j] += over / 2
+        pos = [min(max(p, lo_lim), hi_lim) for p in pos]
+    out = [0.0] * len(ys_px)
+    for i, p in zip(order, pos):
+        out[i] = p / plot_px
+    return out
+
+
+# ── the Volatility Indices tab: every index on one chart ─────────────────────
+# The same reading (E, V, RV, T) for every race is drawn on one scale, so one
+# set of controls — zoom, reading, scale — serves all three, and the legend is
+# the set of switches: an unticked index leaves the chart and the download. The
+# quote table and the readout keep every index, so the races stay comparable
+# whatever is plotted.
+def render_indices_panel() -> None:
+    data = {key: load_market(key) for key in MARKETS}
+    ready = [k for k in MARKETS if data[k] is not None]
+    if not ready:
+        st.info("The CoBOE indices are bootstrapping — this tab appears once "
+                "their data lands in the repo.")
+        return
+    tick_fmt = "%Y-%m-%d T: %H:%M:%S"
+
+    # ── quote table: one row per index ────────────────────────────────────────
+    live = [bool(data[k][4].get("has_live_intraday")) for k in ready]
+    chg_label = "Intraday Change" if all(live) else "1D Change" if not any(live) else "Change"
+    rows = []
+    for k in ready:
+        ix, S = MARKETS[k].index_name, data[k][4]
+        cls = "up" if S["change"] >= 0 else "down"
+        rows.append(
+            "<tr>"
+            f"<td class='l ix'><span class='lg-line' style='background:{IX_COLORS[k]}'></span>{ix}</td>"
+            f"<td class='big {cls}' title='Latest {ix}-E level (0–100 N-invariant Shannon dispersion scale) as of Last Updated'>{S['last_value']:.2f}</td>"
+            f"<td class='chg {cls}' title='Change vs. prior completed NY day close ({S['prev_date']})'>{S['change']:+.2f} ({S['change_pct']:+.2f}%)</td>"
+            f"<td>{S['open']:.2f}</td><td>{S['high']:.2f}</td><td>{S['low']:.2f}</td><td>{S['prev_value']:.2f}</td>"
+            f"<td>{pd.Timestamp(S['last_tick']).strftime(tick_fmt)}</td>"
+            "</tr>")
+    pending = [MARKETS[k].index_name for k in MARKETS if data[k] is None]
+    pending_note = (f'<div class="readout-note">{", ".join(pending)} is bootstrapping — '
+                    f'it joins this tab once its data lands in the repo.</div>' if pending else "")
+    tickers = " · ".join(MARKETS[k].index_name for k in ready)
     st.markdown(
         f"""
-<div class="h2-name">CoBOE Volatility Index<span class="tkr">{ix}</span></div>
-<div class="quote-strip">
-  <div class="qcard qcard-last" title="Latest {ix}-E level (0–100 N-invariant Shannon dispersion scale) as of Last Updated">
-    <div class="ql">Last Price:</div>
-    <div class="qv">{S['last_value']:.2f}</div>
-  </div>
-  <div class="qcard {chg_cls}" title="Change vs. prior completed NY day close ({S['prev_date']})">
-    <div class="ql">{chg_label}</div>
-    <div class="qv">{S['change']:+.2f} ({S['change_pct']:+.2f}%)</div>
-  </div>
-  <div class="qstats">
-    <div class="qrow">
-      <div>High: <b>{S['high']:.2f}</b></div>
-      <div>Open: <b>{S['open']:.2f}</b></div>
-      <div>Low: <b>{S['low']:.2f}</b></div>
-      <div>Prev Close: <b>{S['prev_value']:.2f}</b></div>
-    </div>
-    <div class="qlast">Last Updated: <b>{last_tick}</b></div>
-  </div>
-</div>
+<div class="h2-name">CoBOE Volatility Indices<span class="tkr">{tickers}</span></div>
+<table class="ix-tbl quote-tbl">
+<thead><tr>
+  <th class="l">Index</th>
+  <th title="Latest E level of each index, as of Last Updated">Last Price</th>
+  <th title="Change vs. prior completed NY day close; intraday once today's hours are in">{chg_label}</th>
+  <th>Open</th><th>High</th><th>Low</th><th>Prev Close</th><th>Last Updated</th>
+</tr></thead>
+<tbody>{"".join(rows)}</tbody>
+</table>
+{pending_note}
 """,
         unsafe_allow_html=True,
     )
 
-    # controls: zoom … scale on one row, then variant · legend · download (as on
+    # controls: zoom … scale on one row, then reading · legend · download (as on
     # the Standoff tab — a legend sharing a row with the scale pills runs under them)
     zw1, zw2, zw3 = st.columns([0.55, 6.5, 1.4], gap="small", vertical_alignment="center")
     with zw1:
         st.markdown('<span class="zoom-word">Zoom</span>', unsafe_allow_html=True)
     with zw2:
         zoom_choice = st.radio("Zoom", ZOOMS, index=7, horizontal=True,
-                               key=f"zoom_{key}", label_visibility="collapsed")
+                               key="zoom_vix", label_visibility="collapsed")
     with zw3:
         scale_choice = st.radio("Scale", ["Linear", "Log"], index=0,
-                                horizontal=True, key=f"scale_{key}",
+                                horizontal=True, key="scale_vix",
                                 label_visibility="collapsed")
 
-    # chart header row: variant | volume legend | spacer | download
-    lw1, lw2, lw3, lw4 = st.columns([3.5, 2.7, 0.5, 1.0], gap="small", vertical_alignment="center")
-    with lw1:
-        variant_label = st.selectbox(f"{ix} index", list(VARIANTS), index=0,
-                                    key=f"variant_{key}",
-                                    label_visibility="collapsed")
-        variant_col, hourly_ok = VARIANTS[variant_label]
+    # chart header row: reading | volume key | one legend switch per index | download
+    c_read, c_vol, *c_ix, c_dl = st.columns([3.1, 0.95] + [1.0] * len(MARKETS) + [1.0],
+                                            gap="small", vertical_alignment="center")
+    with c_read:
+        variant_label = st.selectbox("Reading", list(VARIANTS), index=0, key="variant_vix",
+                                     label_visibility="collapsed")
+        suffix, hourly_ok = VARIANTS[variant_label]
         variant_name = variant_label.split(" ·")[0]
-        idx_s, vol_s, x0, x1, freq = window(frames, ix, zoom_choice,
-                                           variant_col, hourly_ok)
-    with lw2:
+    with c_vol:
         st.markdown(
             '<div class="chart-legend"><span class="lg"><span class="lg-bar"></span>Volume ($)</span></div>',
             unsafe_allow_html=True,
         )
-    with lw3:
-        pass  # flexible spacer — keeps controls left, download right
-    with lw4:
+    for col, key in zip(c_ix, MARKETS):
+        with col:
+            st.checkbox(MARKETS[key].index_name, value=True, key=f"show_{key}")
+    shown = [k for k in MARKETS if st.session_state[f"show_{k}"] and data[k] is not None]
+    if not shown:
+        st.info("Every index is switched off — tick one in the legend to draw it.")
+        return
+
+    # one window for the whole chart. Intraday bars need an hourly series from
+    # every plotted index (only E and V have one), so that lines and volume share
+    # one frequency; otherwise each index's daily series stands in, as before.
+    intraday = (zoom_choice in ("1D", "5D") and hourly_ok
+                and all(not data[k][1].empty for k in shown))
+    cut = {k: window(data[k][:4], MARKETS[k].index_name, zoom_choice,
+                     f"{MARKETS[k].index_name}_{suffix}", intraday)
+           for k in shown}
+    series = {k: v[0] for k, v in cut.items()}
+    vol_parts = pd.concat({MARKETS[k].index_name: v[1] for k, v in cut.items()}, axis=1)
+    vol = vol_parts.sum(axis=1)                 # pooled risk dollars of the plotted races
+    x0 = min(v[2] for v in cut.values())
+    x1 = max(v[3] for v in cut.values())
+    freq = "h" if intraday else "D"
+
+    with c_dl:
+        stems = "-".join(MARKETS[k].index_name.removesuffix("VIX") for k in shown)
+        export = pd.concat({f"{MARKETS[k].index_name}-{suffix}": s for k, s in series.items()},
+                           axis=1)
         st.download_button(
-            "Download ↓", key=f"dl_{key}",
-            data=idx_s.rename(variant_name).to_csv(),
-            file_name=f"{variant_name}_{zoom_choice}.csv", mime="text/csv",
+            "Download ↓", key="dl_vix", data=export.to_csv(),
+            file_name=f"{stems}_{variant_name}_{zoom_choice}.csv", mime="text/csv",
         )
-    # v2 (more markets than tabs): restore the index-selector chip + Compare
-    # button here — <span class="chip"><b>{ix}</b><span class="x">×</span></span>
-    crit = st.session_state.get(f"crit_{key}", False)
 
     # chart
-    if idx_s.empty:
+    vals = pd.concat(series.values()).dropna()
+    if vals.empty:
         st.info(f"No {variant_name} observations in the selected {zoom_choice} window.")
         return
-    end_ts, end_val = idx_s.index[-1], float(idx_s.iloc[-1])
-    bar_ms = (3600 * 1000 if freq == "h" else 86400 * 1000) * 0.62
-    vol_cap = max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0)
-    log_scale = scale_choice == "Log"
-
-    # log mode: an explicit range and ticks (plotly's log autorange misbehaves
-    # with overlaid axes, and one startup value would flatten the chart)
-    log_bounds = None
-    y1_extra, y2_extra = {}, {}
-    if log_scale:
-        y1_extra, y2_extra, l_lo, l_hi = _log_axis([idx_s], vol_s)
-        log_bounds = (l_lo, l_hi)
-
-    is_tempo = variant_col.endswith(("_T30", "_T7"))
+    is_tempo = suffix.startswith("T")
     val_sfx = "×" if is_tempo else ""
+    log_scale = scale_choice == "Log"
+    bar_ms = (3600 * 1000 if freq == "h" else 86400 * 1000) * 0.62
+    vol_cap = max(float(vol.quantile(0.98)) if len(vol) else 1.0, 1.0)
+
+    # the y range is explicit in both modes, so the value tags can be placed on
+    # it. Log: an explicit range and ticks (plotly's log autorange misbehaves
+    # with overlaid axes, and one startup value would flatten the chart).
+    # Linear: fitted to the plotted lines with headroom for the tags — a
+    # 0-based axis would squash readings a few points apart into one band.
+    log_bounds = None
+    if log_scale:
+        y1_extra, y2_extra, l_lo, l_hi = _log_axis(list(series.values()), vol)
+        log_bounds = (l_lo, l_hi)
+    else:
+        # a tempo reading always keeps the 1.0× schedule line in view, with
+        # room beneath it for the line's own label
+        y_lo, y_hi = (min(float(vals.min()), 1.0) if is_tempo else float(vals.min())), float(vals.max())
+        span = max(y_hi - y_lo, 0.02 * max(abs(y_hi), 1.0))
+        y_lo, y_hi = y_lo - (0.12 if is_tempo else 0.05) * span, y_hi + 0.16 * span
+        y1_extra, y2_extra = {"range": [y_lo, y_hi]}, {}   # volume range: see yaxis2
+
+    # one pooled bar per period; its hover shows each plotted race's share
+    vol_hover = "$%{y:,.0f} traded<extra></extra>" if len(shown) == 1 else (
+        "$%{y:,.0f} pooled"
+        + "".join(f"<br>{ix} $%{{customdata[{i}]:,.0f}}"
+                  for i, ix in enumerate(vol_parts.columns))
+        + "<extra></extra>")
     fig = go.Figure()
     fig.add_bar(
-        x=vol_s.index, y=vol_s.values, name="Volume ($)",
+        x=vol.index, y=vol.values, name="Volume ($)",
         marker_color=VOL_BAR, marker_opacity=0.5,
         width=bar_ms, yaxis="y2",
-        hovertemplate="$%{y:,.0f} traded<extra></extra>",
+        customdata=vol_parts.fillna(0.0).to_numpy(),
+        hovertemplate=vol_hover,
     )
-    fig.add_scatter(
-        x=idx_s.index, y=idx_s.values, name=variant_name,
-        mode="lines+markers" if len(idx_s) < 3 else "lines",
-        marker=dict(size=5, color=GREEN),
-        line=dict(color=GREEN, width=2), connectgaps=True,
-        fill="tozeroy" if not log_scale else None,
-        fillcolor="rgba(0,135,29,0.05)",
-        hovertemplate=f"{variant_name} %{{y:.2f}}{val_sfx}<extra></extra>",
-    )
+    for k, s in series.items():
+        ix, color = MARKETS[k].index_name, IX_COLORS[k]
+        fig.add_scatter(
+            x=s.index, y=s.values, name=f"{ix}-{suffix}",
+            mode="lines+markers" if len(s) < 3 else "lines",
+            marker=dict(size=5, color=color),
+            line=dict(color=color, width=2), connectgaps=True,
+            fill="tozeroy" if (len(shown) == 1 and not log_scale) else None,
+            fillcolor=_rgba(color, 0.05),
+            hovertemplate=f"{ix}-{suffix} %{{y:.2f}}{val_sfx}<extra></extra>",
+        )
     if is_tempo:
         _ref_line(fig, 1.0, "1.0× steady-state pace", log_bounds)
-    _end_tag(fig, end_ts, end_val, f"{end_val:.2f}{val_sfx}", GREEN, log_bounds)
+
+    # value tags at the end of every line, spread so no two overlap
+    PLOT_PX = 350.0
+
+    def up_px(v: float) -> float:                # height up the axis, in plot pixels
+        if log_scale:
+            return (math.log10(v) - log_bounds[0]) / (log_bounds[1] - log_bounds[0]) * PLOT_PX
+        return (v - y_lo) / (y_hi - y_lo) * PLOT_PX
+
+    tags = [(s.index[-1], float(s.iloc[-1]), IX_COLORS[k], f"{float(s.iloc[-1]):.2f}{val_sfx}")
+            for k, s in series.items() if len(s)]
+    tag_y = _spread_tags([up_px(t[1]) for t in tags])
+    for (tx, _, color, txt), y in zip(tags, tag_y):
+        # a daily line ends a day short of the axis, so its tag tucks in to the
+        # left of the last point; an intraday line usually has room to its right
+        room_right = (x1 - tx) > 0.2 * (x1 - x0)
+        fig.add_annotation(x=tx, y=y, xref="x", yref="paper", text=txt, showarrow=False,
+                           bgcolor=color, font=dict(color="#fff", size=11), borderpad=3,
+                           xanchor="left" if room_right else "right",
+                           xshift=14 if room_right else -14)
+    # the wordmark sits top-right, unless the tag stack is there too (lines that
+    # end near the top of the range): then it drops just below the tags
+    wm_y = 0.93 if not tag_y or min(tag_y) <= 0.78 else min(tag_y) - 0.13
     fig.add_annotation(
-        x=0.985, xref="paper", y=0.93, yref="paper", text="CoBOE",
+        x=0.985, xref="paper", y=wm_y, yref="paper", text="CoBOE",
         showarrow=False,
         font=dict(size=34, color="#DEDEDE", family="Source Sans 3, sans-serif"),
         xanchor="right",
     )
-    if crit:
-        fig.add_vrect(
-            x0=S["crit_start"], x1=S["crit_end"],
-            fillcolor="rgba(102,133,194,0.18)", line_width=0,
-            annotation_text="critical period", annotation_font_size=10,
-            annotation_font_color="#6680A8",
-        )
     fig.update_xaxes(
         range=[x0, x1],
         showgrid=False, linecolor="#ccc", tickfont=dict(size=11, color="#666"),
@@ -789,7 +941,6 @@ def render_market_panel(key: str) -> None:
             thickness=0.085,
         ),
     )
-
     fig.update_layout(
         yaxis=dict(
             side="right", gridcolor=GRID, zeroline=False,
@@ -812,74 +963,102 @@ def render_market_panel(key: str) -> None:
     st.plotly_chart(fig, config={"displayModeBar": False, "responsive": True},
                     width="stretch")
 
-    # index readout
-    t30_v = S.get(f"{ix}_T30")
-    t7_v = S.get(f"{ix}_T7")
-    t30_str = f"{t30_v:.2f}×" if t30_v is not None else "—"
-    t7_str = f"{t7_v:.2f}×" if t7_v is not None else "—"
-    imp_bd = S.get("implied_bits_day")
-    real_bd = S.get("realized_bits_day_30")
-    days_left = S.get("days_to_resolution")
-    pace_note = (f"<div>information pace: implied {imp_bd:.4f} vs. 30d realized "
-                 f"{real_bd:.4f} bits/day · {days_left:,} days to resolution</div>"
-                 if imp_bd is not None and real_bd is not None and days_left is not None
-                 else "")
-    daily_note = (f"completed daily series through {S['last_date']} · "
-                  f"live quote {S['live_date']}"
-                  if S.get("has_live_intraday")
-                  else f"completed daily series through {S['last_date']}")
+    # ── readout: one column per index ─────────────────────────────────────────
+    def eff(k: str) -> tuple[float, float]:
+        """(¹D effective field, ²D effective contenders), as the stats file
+        reports them or from the raw readings."""
+        S, ix = data[k][4], MARKETS[k].index_name
+        return (S.get("eff_field", float(np.exp(S["entropy_bits"] * np.log(2.0)))),
+                S.get("eff_contenders", 1.0 / max(1.0 - S[f"{ix}_V"] / 100.0, 1e-9)))
+
+    def tempo(k: str, span: str) -> str:
+        v = data[k][4].get(f"{MARKETS[k].index_name}_{span}")
+        return "—" if v is None else f"{v:.2f}×"
+
+    def stat(k: str, name: str) -> str:
+        return f"{data[k][4][name]:.2f}"
+
+    reading_rows = [
+        ("E · Shannon dispersion", lambda k: stat(k, "last_value")),
+        ("V · Gini–Simpson (L2)", lambda k: stat(k, f"{MARKETS[k].index_name}_V")),
+        ("RV30 · 30d Fisher–Rao", lambda k: stat(k, f"{MARKETS[k].index_name}_RV30")),
+        ("RV7 · 7d Fisher–Rao", lambda k: stat(k, f"{MARKETS[k].index_name}_RV7")),
+        ("T30 · 30d info tempo", lambda k: tempo(k, "T30")),
+        ("T7 · 7d info tempo", lambda k: tempo(k, "T7")),
+        ("Entropy (bits)", lambda k: stat(k, "entropy_bits")),
+        ("Effective field ¹D · contenders ²D", lambda k: "{:.1f} · {:.1f}".format(*eff(k))),
+        ("52 Week High", lambda k: stat(k, "w52_high")),
+        ("52 Week Low", lambda k: stat(k, "w52_low")),
+        ("All-Time High", lambda k: stat(k, "all_high")),
+        ("All-Time Low", lambda k: stat(k, "all_low")),
+        ("Candidates priced", lambda k: f"{data[k][4]['n_priced']:g}"),
+    ]
+    body = "".join(
+        f"<tr><td class='l'>{label}</td>" + "".join(f"<td>{cell(k)}</td>" for k in ready) + "</tr>"
+        for label, cell in reading_rows)
+    head = "".join(
+        f"<th title='{MARKETS[k].event_title}'>"
+        f"<span class='lg-line' style='background:{IX_COLORS[k]}'></span>{MARKETS[k].index_name}</th>"
+        for k in ready)
+
+    notes = []
+    for k in ready:
+        ix, m, S = MARKETS[k].index_name, MARKETS[k], data[k][4]
+        daily_note = (f"completed daily series through {S['last_date']} · live quote {S['live_date']}"
+                      if S.get("has_live_intraday")
+                      else f"completed daily series through {S['last_date']}")
+        pace = (S.get("implied_bits_day"), S.get("realized_bits_day_30"),
+                S.get("days_to_resolution"))
+        pace_line = ("<div>information pace: implied {0:.4f} vs. 30d realized {1:.4f} "
+                     "bits/day · {2:,} days to resolution</div>".format(*pace)
+                     if None not in pace else "")
+        notes.append(
+            f"<div><div><b>{ix}</b> · {daily_note} · last tick "
+            f"{pd.Timestamp(S['last_tick']).strftime(tick_fmt)} ET</div>{pace_line}"
+            f"<div>{S['n_trades_total']:,} trades across {S['n_candidates']} candidate "
+            f"contracts</div><div>{m.resolution_note}</div></div>")
     st.markdown(
         f"""
-<div class="readout-title">{ix} Index Readout</div>
-<div class="readout-grid">
-  <div><span class="rl">{ix}-E · Shannon dispersion</span><b>{S['last_value']:.2f}</b></div>
-  <div><span class="rl">{ix}-V · Gini–Simpson (L2)</span><b>{S[f'{ix}_V']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV30 · 30d Fisher-Rao</span><b>{S[f'{ix}_RV30']:.2f}</b></div>
-  <div><span class="rl">{ix}-RV7 · 7d Fisher-Rao</span><b>{S[f'{ix}_RV7']:.2f}</b></div>
-  <div><span class="rl">{ix}-T30 · 30d info tempo</span><b>{t30_str}</b></div>
-  <div><span class="rl">{ix}-T7 · 7d info tempo</span><b>{t7_str}</b></div>
-  <div><span class="rl">Entropy (bits) · ¹D = {eff_f:.1f}</span><b>{S['entropy_bits']:.2f}</b></div>
-  <div><span class="rl">52 Week High</span><b>{S['w52_high']:.2f}</b></div>
-  <div><span class="rl">52 Week Low</span><b>{S['w52_low']:.2f}</b></div>
-  <div><span class="rl">All-Time High</span><b>{S['all_high']:.2f}</b></div>
-  <div><span class="rl">All-Time Low</span><b>{S['all_low']:.2f}</b></div>
-  <div><span class="rl">Candidates priced</span><b>{S['n_priced']}</b></div>
-</div>
-<div class="readout-note">
-  <div>{daily_note} · last tick {last_tick} ET</div>
-  {pace_note}
-  <div>{S['n_trades_total']:,} trades across {S['n_candidates']} candidate contracts · ¹D = {eff_f:.1f} eff. field · ²D = {eff_c:.1f} eff. contenders</div>
-  <div>{m.resolution_note}</div>
-</div>
+<div class="readout-title">Volatility Index Readout</div>
+<table class="ix-tbl readout-tbl">
+<thead><tr><th class="l">Reading</th>{head}</tr></thead>
+<tbody>{body}</tbody>
+</table>
+<div class="readout-cols">{"".join(notes)}</div>
+""",
+        unsafe_allow_html=True,
+    )
 
+    st.markdown(
+        f"""
 <div class="fine">
-The CoBOE Volatility Index ({ix} — the VIX of {m.event_title.lower()})
-measures the uncertainty priced into {RACE_TEXT[key]}. Where the CBOE VIX
-aggregates a strip of SPX options into 30-day implied volatility, {ix}
-aggregates the full field of candidate contracts into model-free
-information-theoretic readings on a denoised, closed probability simplex
-(closing-window bid-ask midpoints/VWAP, Power devigging for overround, and
-explicit unlisted residual mass for underround): {ix}-E,
-100&thinsp;&middot;&thinsp;(1&minus;e<sup>&minus;H(p&#770;)</sup>), an
+The CoBOE Volatility Indices ({RACE_FAMILY}) measure the uncertainty priced
+into those races. Where the CBOE VIX aggregates a strip of SPX options into
+30-day implied volatility, each index aggregates the full field of its race's
+candidate contracts into model-free information-theoretic readings on a
+denoised, closed probability simplex (closing-window bid-ask midpoints/VWAP,
+Power devigging for overround, and explicit unlisted residual mass for
+underround), each prefixed with its index's name ({E_NAMES}, &hellip;):
+-E, 100&thinsp;&middot;&thinsp;(1&minus;e<sup>&minus;H(p&#770;)</sup>), an
 N-invariant Shannon dispersion scale (0&ndash;100, paired with raw entropy
 H in bits and effective field size <sup>1</sup>D&nbsp;=&nbsp;e<sup>H</sup>);
-{ix}-V, 100&thinsp;&middot;&thinsp;(1&minus;&Sigma;&nbsp;p&#770;<sub>i</sub><sup>2</sup>)
+-V, 100&thinsp;&middot;&thinsp;(1&minus;&Sigma;&nbsp;p&#770;<sub>i</sub><sup>2</sup>)
 = 100&thinsp;&middot;&thinsp;&Sigma;&nbsp;p&#770;<sub>i</sub>(1&minus;p&#770;<sub>i</sub>),
 the Gini&ndash;Simpson / L2 martingale variance budget still on the table;
-{ix}-RV30/{ix}-RV7, annualized EWMA Fisher&ndash;Rao geodesic simplex
-velocities in radians/&radic;year over 30- and 7-day spans; and
-{ix}-T30/{ix}-T7, Information Tempo (realized EWMA bits/day divided by
-steady-state implied bits/day H/(T&minus;t), where 1.0&times; is exact
-martingale schedule pace). Daily bars reflect completed 24-hour
-America/New_York calendar days; 1D/5D charts and the quote strip extend
-live through the latest tick. Volume bars show symmetric minority-side
-risk dollars traded, min(p,&thinsp;1&minus;p)&thinsp;&middot;&thinsp;count,
-which preserves YES/NO symmetry while filtering sub-penny longshot contract
-churn. {ORDINAL[key]} in CoBOE's political-data family &mdash; more races
-to come. CoBOE is an affectionate tribute to Cboe Global Markets and to
-Conrad; it is not affiliated with, endorsed by, or in any way aware of Cboe
-Global Markets, any prediction market, or any candidate. Nothing here is
-investment advice.
+-RV30/-RV7, annualized EWMA Fisher&ndash;Rao geodesic simplex velocities in
+radians/&radic;year over 30- and 7-day spans; and -T30/-T7, Information Tempo
+(realized EWMA bits/day divided by steady-state implied bits/day H/(T&minus;t),
+where 1.0&times; is exact martingale schedule pace). Every index is computed
+the same way, so the three readings of a kind are directly comparable across
+the races. Daily bars reflect completed 24-hour America/New_York calendar
+days; 1D/5D charts and the quote table extend live through the latest tick.
+Volume bars pool the races on the chart: symmetric minority-side risk dollars
+traded, min(p,&thinsp;1&minus;p)&thinsp;&middot;&thinsp;count, which preserves
+YES/NO symmetry while filtering sub-penny longshot contract churn (hover a
+bar for each race's share). {ORDINAL_LINE} &mdash; more races to come. CoBOE
+is an affectionate tribute to Cboe Global Markets and to Conrad; it is not
+affiliated with, endorsed by, or in any way aware of Cboe Global Markets, any
+prediction market, or any candidate. Nothing here is investment advice.
 </div>
 """,
         unsafe_allow_html=True,
@@ -893,14 +1072,27 @@ RACE_TEXT = {
               "of candidate contracts, Democrats, Republicans and independents "
               "alike",
 }
-ORDINAL = {"d28vix": "D28VIX is the eldest index",
-           "r28vix": "R28VIX is the second index",
-           "g28vix": "G28VIX is the third index"}
+
+
+def _family_sentences() -> tuple[str, str]:
+    """(each index and the race it prices, birth order) for the fine print:
+    built from the registry, so a fourth race needs no copy edit here."""
+    def clause(key: str) -> str:
+        m = MARKETS[key]
+        return f"{m.index_name}, the VIX of {m.event_title.lower()} &mdash; {RACE_TEXT[key]}"
+
+    clauses = [clause(k) for k in MARKETS]
+    family = "; and ".join(["; ".join(clauses[:-1]), clauses[-1]]) if len(clauses) > 1 else clauses[0]
+    names = [MARKETS[k].index_name for k in MARKETS]
+    return family, "In birth order " + ", ".join(names[:-1]) + " and " + names[-1]
+
+
+RACE_FAMILY, ORDINAL_LINE = _family_sentences()
+E_NAMES = ", ".join(f"{MARKETS[k].index_name}-E" for k in MARKETS)
 
 
 # ── cross-market panel (Party vs. Primary decomposition & Electability) ──────
 CM_ZOOMS = ["1m", "3m", "6m", "YTD", "1y", "All"]
-CRIMSON = "#C62828"
 
 
 def _elect_table_html(rows: list[dict], party: str, heading: str) -> str:
@@ -1228,11 +1420,6 @@ def _pts(x: float, nd: int = 1) -> str:
 
 def _rho(x, nd: int = 3) -> str:
     return "—" if x is None else f"{x:+.{nd}f}"
-
-
-def _rgba(hex_color: str, alpha: float) -> str:
-    h = hex_color.lstrip("#")
-    return f"rgba({int(h[0:2], 16)}, {int(h[2:4], 16)}, {int(h[4:6], 16)}, {alpha})"
 
 
 def _vrs_mosaic(S: dict) -> go.Figure:
@@ -1597,32 +1784,18 @@ def render_standoff_panel() -> None:
         y1_extra, y2_extra, log_lo, log_hi = _log_axis(series_vals, vol_s)
 
     # ── end-labels: a 1-D layout in plot pixels so no two tags ever overlap ───
-    # a tag is ≈21px tall and the main plot area ≈371px (the 470px figure less
-    # margins, the range slider and the date axis); 350px is assumed so the pitch
-    # errs on the wide side. Paper coordinates dodge the log-axis annotation quirk.
-    # Tags sit just left of the inside tick-label column rather than covering it.
-    PLOT_PX, TAG_PX, TAG_OFF, TAG_GAP = 350.0, 21.0, 8.0, 2.0
+    # (_spread_tags); tags sit just left of the inside tick-label column rather
+    # than covering it
+    PLOT_PX = 350.0
     tag_shift = -30.0 if vmode == "field" else -14.0
-    pitch, lo_lim, hi_lim = TAG_PX + TAG_GAP, TAG_PX / 2 + 1.0, PLOT_PX - TAG_PX / 2 - 1.0
 
     def up_px(v: float) -> float:                # height up the axis, in plot pixels
         if log_scale:
             return (np.log10(v) - log_lo) / (log_hi - log_lo) * PLOT_PX
         return (v - y_lo) / (y_hi - y_lo) * PLOT_PX
 
-    order = sorted(range(len(tags)), key=lambda i: up_px(tags[i][1]))
-    ideal = [min(max(up_px(tags[i][1]) + TAG_OFF + TAG_PX / 2, lo_lim), hi_lim) for i in order]
-    pos = ideal[:]
-    for _ in range(10):                          # relax overlapping neighbours apart, half each
-        for j in range(1, len(pos)):
-            over = pos[j - 1] + pitch - pos[j]
-            if over > 0:
-                pos[j - 1] -= over / 2
-                pos[j] += over / 2
-        pos = [min(max(p, lo_lim), hi_lim) for p in pos]
-    for i, c in zip(order, pos):
-        tx, _, color, txt = tags[i]
-        fig.add_annotation(x=tx, y=c / PLOT_PX, xref="x", yref="paper", text=txt, showarrow=False,
+    for (tx, _, color, txt), c in zip(tags, _spread_tags([up_px(t[1]) for t in tags])):
+        fig.add_annotation(x=tx, y=c, xref="x", yref="paper", text=txt, showarrow=False,
                            bgcolor=color, font=dict(color="#fff", size=10.5), borderpad=3,
                            xanchor="right", yanchor="middle", xshift=tag_shift)
     if vmode == "field":
@@ -1795,7 +1968,7 @@ For background on information theory, see [Shannon Entropy](https://en.wikipedia
 
 CoBOE variously measures how uncertain the 2028 U.S. presidential race is. We publish three indices:
 
-- **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts.
+- **D28VIX** (Democratic primary), **R28VIX** (Republican primary), and **G28VIX** (general election). Each "VIX" is computed from every trade on Kalshi's candidate contracts, and all three are charted together on the **Volatility Indices** tab.
 - The **Cross-Market (X28)** tab tracks implied probabilities the three races together.  
 - The **Vance & Rubio Standoff (VRS)** tab prices the two "will they run?" contracts jointly. 
 
@@ -1819,10 +1992,12 @@ The idea that makes all of this work: **the uncertainty in a race today is the s
 Bits also add up. Election information can be variously parsed, e.g. by party: first which party, then which candidate - which is simply the cumulative and quantitative suspense of each stage added together. The cross-market indices rely on this.
 """
         )
-        _about_h4("Market tab readings: D28VIX, R28VIX and G28VIX")
+        _about_h4("Volatility Indices tab readings: D28VIX, R28VIX and G28VIX")
         st.markdown(
             r"""
-Each race's tab publishes the same six readings, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, etc).
+The **Volatility Indices** tab publishes the same six readings for each race, computed identically and prefixed with the index name (D28VIX-E, R28VIX-RV30, etc).
+
+The chart draws one reading for all three races at once, so they can be compared directly. Zoom, the reading and the scale apply to every index together, and the legend beside the dropdown is a set of switches: untick an index to take it off the chart and out of the download, tick it to bring it back. The quote table and the readout under the chart keep all three whichever are plotted. The volume bars pool the races on the chart; hover a bar for each race's share.
 
 - **E · Field Openness: how undecided is the race?** E takes every candidate's odds and asks how many evenly matched candidates would feel this hard to call, then places the answer on a 0–100 scale. **0 means settled, 50 is a two-way tie, 90 is a ten-way tie, and 95 is a twenty-way tie.** It counts everyone on the board, long-tails included, which makes it the broadest measure of how open a race is. E is a score, not a percentage chance of anything, and because the scale is fixed, listing a new longshot contract can only nudge E up, never down.
 
@@ -2066,7 +2241,7 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
         _about_h4("6. Final NBs, Display fields")
         st.markdown(
             r"""
-- *Quote strip.* **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines toss-up-ness ($H_2$) with its 1-day change.
+- *Quote table.* One row per index on the Volatility Indices tab. **Last Price** is the latest E, live if today's hourly data extends past the last completed day and otherwise the last completed close. **1D Change** is against the prior completed close, **Open** is that close carried into midnight, and **High** / **Low** are the extremes of the hourly E series for the day, open included. **Last Updated** is the timestamp of the most recent trade. The X28 strip headlines toss-up-ness ($H_2$) with its 1-day change.
 
 - *Readout.* **52-Week and All-Time High / Low** are E's extremes over the trailing year and the full history. **Entropy (bits)** is $H_t/\ln 2$; **¹D** and **²D** are the effective field and the effective contenders; **Candidates priced** counts $\hat p>0$. **Implied and realized bits per day** are $\lambda_{\text{imp},t}$ and $\lambda_{\text{real},30,t}$, and **days to resolution** is $T-t$. On X28, **common days** is the length of the shared history and **overlap** is the number of candidates matched to each party's primary.
 
@@ -2075,25 +2250,19 @@ Kalshi's event `KX2028RRUN-28` lists one binary contract per candidate ("announc
         )
 
 
-# ── tabs: About + one per market + Cross-Market + Standoff ────────────────────
-TAB_LABELS = {key: f"{MARKETS[key].index_name} · {RACE_BLURB[key]}"
-              for key in MARKETS}
+# ── tabs: About + the indices on one chart + Cross-Market + Standoff ─────────
 all_tabs = st.tabs(
-    ["About"]
-    + [TAB_LABELS[key] for key in MARKETS]
-    + ["Cross-Market · Party vs. Primary & Electability",
-       "Mark's Vance & Rubio Standoff"]
+    ["About",
+     "Volatility Indices · " + " / ".join(MARKETS[key].index_name for key in MARKETS),
+     "Cross-Market · Party vs. Primary & Electability",
+     "Mark's Vance & Rubio Standoff"]
 )
-about_tab = all_tabs[0]
-market_tabs = all_tabs[1:1 + len(MARKETS)]
-cross_tab = all_tabs[-2]
-standoff_tab = all_tabs[-1]
+about_tab, indices_tab, cross_tab, standoff_tab = all_tabs
 
 with about_tab:
     render_about_panel()
-for tab, key in zip(market_tabs, MARKETS):
-    with tab:
-        render_market_panel(key)
+with indices_tab:
+    render_indices_panel()
 with cross_tab:
     render_crossmarket_panel()
 with standoff_tab:

@@ -5,7 +5,9 @@ volatility indices for politics — the way the CBOE VIX prices equity-market
 uncertainty, CoBOE prices the uncertainty implied by prediction markets.
 
 The deployed page — **[coboe.streamlit.app](https://coboe.streamlit.app)** —
-shows three indices on one page, plus two tabs that read contracts jointly:
+charts the three indices together on one tab (one reading at a time; the
+legend switches each index on or off), plus two tabs that read contracts
+jointly:
 
 | Index | Event | What it measures |
 |---|---|---|
@@ -47,7 +49,8 @@ commit → Streamlit Cloud auto-redeploys). Docs: [PRD](PRD.md) ·
 ## Repo layout
 
 ```
-├── app/coboe_dashboard.py     ← the deployed page (tabs: D28/R28/G28VIX, X28, VRS)
+├── app/coboe_dashboard.py     ← the deployed page (tabs: Volatility Indices —
+│                                 D28/R28/G28VIX overlaid on one chart, X28, VRS, About)
 ├── pipeline/                  ← shared pipeline: kalshi client, index math,
 │                                 caches, bootstrap/update CLIs, self-checks,
 │                                 crossmarket.py (X28) and standoff.py (VRS)

@@ -190,7 +190,9 @@ access works and is what the original pipeline used).
 - ❌ Single chart + index-selector chips (real-cboe.com style) — compact, but
   only ever shows one index's chart; contradicts "all charts on the page".
 
-**User decision** (asked and answered 2026-12-13).
+**User decision** (asked and answered 2026-12-13). **Superseded 2026-12-22 by
+D19**: the three market tabs were consolidated into one chart; the family
+strip stays.
 
 ## D13 — Refresh schedule: daily ≈ 7am ET (`cron: 0 12 * * *` UTC)
 
@@ -270,7 +272,8 @@ build-out
 │      └─ D11 push: brew gh + one-time login [user]
 │
 ├─ D12 page: tabs + family strip [user] ──❌ stacked ──❌ selector-chips
-│      └─ D16 G28VIX: whole-field uncertainty ──🔶 per-party sub-indices (roadmap)
+│      ├─ D16 G28VIX: whole-field uncertainty ──🔶 per-party sub-indices (roadmap)
+│      └─ D19 one chart for the three indices, legend switches [user] ──❌ a tab per market ──❌ Plotly-native legend
 │
 └─ D14 requirements pinned · D15 legacy kept as reference · D17 NY day boundaries
 
@@ -306,3 +309,37 @@ emails and read them as an exposed Kalshi credential. Full audit (same day):
   another email each time).
 - ❌ Make the repo private — defeats the showcase and the free tier.
 - ❌ Drop auto-redeploy — defeats the product (data would never refresh).
+
+## D19 — One Volatility Indices tab: the three indices overlaid, legend as switches
+
+**Context:** the D28VIX, R28VIX and G28VIX tabs were the same chart three
+times — same controls, same readings, same layout — over three datasets
+(D12's per-market tabs). The owner asked to consolidate them into one tab
+with a toggle-able legend for each index.
+
+- ✅ **One tab, one chart.** The same reading for every race is drawn on one
+  scale, under one set of controls (zoom, reading, scale — now shared rather
+  than per-market). Quote strip and readout became comparison tables — one
+  row / column per index — and the fine print covers all three.
+- ✅ **Legend built from Streamlit widgets.** Each index's legend entry is a
+  checkbox (swatch + name); unticking removes the index from the chart and
+  the download and fades the entry. Tick state lives in `st.session_state`, so
+  it survives every rerun. The quote table and readout keep all three so the
+  races stay comparable whatever is plotted.
+- ✅ **Pooled volume bars** (sum of the plotted races' risk dollars, hover
+  shows each race's share) — three markets' bars would otherwise overprint.
+- ✅ **Fitted linear y-range.** The old single-index chart was 0-based only
+  because its area fill forced zero into the autorange; overlaid readings a
+  few points apart need the fitted range. Tempo readings keep the 1.0×
+  schedule line in view.
+- ❌ Keep a tab per market (D12) — three copies of the same controls, and the
+  races could not be compared without switching tabs.
+- ❌ Plotly-native legend with click-to-toggle — resets on every rerun (a
+  zoom change brings hidden indices back) and Streamlit cannot see which
+  indices are hidden, so the download could not follow.
+- ❌ Three sets of colored volume bars per day — overprinting on a shared
+  axis, and competes with the index lines for colour.
+
+**User decision** (2026-12-22): one tab, one chart, toggle-able legend per
+index. The implementation choices above — widget legend over Plotly's, pooled
+volume, fitted linear range — were made in the same build to serve it.
