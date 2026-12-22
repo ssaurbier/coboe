@@ -130,6 +130,41 @@ def explained(X: np.ndarray) -> np.ndarray:
     return np.array(out)
 
 
+def unique_shares(X: np.ndarray, R2: np.ndarray | None) -> np.ndarray:
+    """U[i, j] = what i alone accounts for of j's moves: the share the group
+    explains of j with i in it, less the share it explains with i left out
+    (the squared semipartial correlation). Unlike a correlation it has a
+    direction: i's hold on j is not j's hold on i, because the two start from
+    different baselines. NaN where j never moved; 0 for an i that never did."""
+    k = X.shape[1]
+    U = np.full((k, k), np.nan)
+    if R2 is None:
+        return U
+    for i in range(k):
+        keep = [c for c in range(k) if c != i]
+        if len(keep) < 2:
+            continue
+        R2_without = explained(X[:, keep])
+        for pos, j in enumerate(keep):
+            if np.isfinite(R2[j]) and np.isfinite(R2_without[pos]):
+                U[i, j] = max(R2[j] - R2_without[pos], 0.0)
+    # the same shares by another route, the precision matrix of the candidates
+    # that moved: U[i, j] = 1/(ω_jj − ω_ij²/ω_ii) − 1/ω_jj, in which j is the
+    # response. A disagreement means the formula, or its direction, is off.
+    live = np.flatnonzero(np.isfinite(R2))
+    if len(live) >= 3:
+        W = np.linalg.pinv(np.corrcoef(X[:, live], rowvar=False))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            for i in live:
+                for j in live:
+                    if i != j and np.isfinite(U[i, j]):
+                        alt = 1.0 / (W[j, j] - W[i, j] ** 2 / W[i, i]) - 1.0 / W[j, j]
+                        if not np.isclose(U[i, j], alt, atol=1e-6):
+                            raise ValueError(f"unique share of column {i} in column {j} "
+                                             f"({U[i, j]:.6f}) disagrees with the precision matrix ({alt:.6f})")
+    return U
+
+
 def _window(s: pd.Series, w: int) -> pd.Series:
     return s.tail(w) if w else s
 
@@ -151,7 +186,14 @@ def build_candidate() -> dict | None:
     named_g = set(Pg.columns) - {OTHER}
     board = [c for c in set(live["D"]) | set(live["R"]) | set(live["G"])
              if c in named_g and (c in Pd.columns or c in Pr.columns)]
-    board.sort(key=lambda c: -float(Pg[c].iloc[-1]) if np.isfinite(Pg[c].iloc[-1]) else 0.0)
+
+    def rank(Pn: pd.DataFrame, c: str) -> float:      # the latest odds, dearest first
+        v = float(Pn[c].iloc[-1]) if c in Pn.columns else float("nan")
+        return -v if np.isfinite(v) else 0.0
+
+    # by presidency odds; a tie by the nomination odds, then by name — the order
+    # of a set differs from one run to the next, and two candidates sit tied
+    board.sort(key=lambda c: (rank(Pg, c), rank(Pd, c) if c in Pd.columns else rank(Pr, c), c))
     frames = []
     for c in board:
         nom, party = (Pd, "Dem") if c in Pd.columns else (Pr, "Rep")
@@ -235,6 +277,7 @@ def build_candidate() -> dict | None:
             if wname not in used:
                 used.append(wname)
             R2 = explained(arr)                      # NaN for a candidate that never moved
+            U = unique_shares(arr, R2)
             PC = None
             moving = np.flatnonzero(arr.std(axis=0) > 0.0)
             if len(moving) >= 3:                     # a pinned candidate sits out the inverse
@@ -254,7 +297,9 @@ def build_candidate() -> dict | None:
                 dep_rows.append({"window": wname, "group": g, "a": a, "b": b, "n": n,
                                  "rho": rho_, "lo": lo, "hi": hi,
                                  "rho_partial": PC[pos[a], pos[b]] if PC is not None else float("nan"),
-                                 "n_partial": n_c})
+                                 "n_partial": n_c,
+                                 # what each alone accounts for of the other's moves
+                                 "a_on_b": U[pos[a], pos[b]], "b_on_a": U[pos[b], pos[a]]})
             if R2 is not None:
                 for c, r2 in zip(cols, R2):
                     one_rows.append({"window": wname, "group": g, "candidate": c, "r2": r2, "n": n_c})

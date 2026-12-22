@@ -34,8 +34,10 @@ Primary uncertainty and quantifying per-party Electability Divergence
 `D_KL(G|Party || Primary)`, a **Candidate Entropy (CE)** tab that takes the
 races apart candidate by candidate — bits to the presidency, split exactly into
 nomination and general-if-nomination; the suspense each candidate carries of
-the race's entropy; and who moves with whom (raw, partial and one-vs-field
-dependence of the candidates' daily moves, with block-bootstrap intervals) —
+the race's entropy; who moves with whom (raw and partial dependence of the
+candidates' daily moves on one scale, each link marked as told from zero or
+not); and each candidate's effect on the others (the share of another
+candidate's moves it alone accounts for) —
 and a **Vance & Rubio Standoff (VRS)** tab publishing the joint odds of two
 2028 "will run" decisions — both run, only one runs, neither runs — from the
 two Kalshi contracts' marginals and a dependence estimate read off their own

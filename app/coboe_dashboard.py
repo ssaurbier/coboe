@@ -587,6 +587,8 @@ div[data-testid="stHorizontalBlock"]:has([class*="st-key-scale_"]) > div[data-te
 .ce-readout { max-width: 900px; }
 .ce-readout th { font-size: 12.5px; }
 .ce-readout td:first-child { color: #6b7280; }
+/* a CE card's caption wraps rather than running over the card's edge */
+.ce-strip .acard .ar { white-space: normal; }
 """
 
 st.markdown(
@@ -2020,7 +2022,7 @@ CE_VIEWS = {
     "CE-PATH · a candidate's bits over time": "path",
     "CE-SHARE · the race's suspense, split by candidate": "share",
     "CE-DEP · who moves with whom": "dep",
-    "CE-ONE · what moves a candidate": "one",
+    "CE-ONE · candidate effects on other candidates": "one",
 }
 # reading → (daily column, plot scale, suffix, decimals, dotted reference line)
 CE_READINGS = {
@@ -2042,6 +2044,12 @@ CE_TAG_MAX = 6                       # … and value tags are shown up to here
 CE_REST, CE_OTHER = "__rest__", "__other__"
 CE_REST_LABEL, CE_OTHER_LABEL = "Everyone else on the board", "Unlisted"
 CE_REST_COLOR, CE_OTHER_COLOR = "#9aa3b2", "#d5d9e0"
+# the sign colours of a link, the page's own: red negative (a rival), green
+# positive (an ally) — not the parties' blue and crimson, which in the
+# Across-parties grid would read as Democrat and Republican
+CE_NO_LINK = "#8d93a3"                     # a link with no direction worth naming
+CE_LINK_MIN = 0.02                     # a direct link inside ±this is neither an ally nor a rival
+CE_RIVAL, CE_ALLY = RED_TEXT, GREEN
 
 
 def _shades(hex_color: str, n: int) -> list[str]:
@@ -2182,43 +2190,81 @@ def _ce_path_chart(W: dict, cands: list[str], colors: dict, col: str, scale: flo
     return fig, series
 
 
+def _ce_share_series(sub: pd.DataFrame, log_scale: bool) -> list[str]:
+    """The bands CE-SHARE draws: on a log axis a band that is never above zero
+    has no logarithm and is left out (the others break wherever they touch it)."""
+    if not log_scale:
+        return list(sub.columns)
+    return [c for c in sub.columns if bool((sub[c] > 0).any())]
+
+
 def _ce_share_chart(C: dict, race: str, race_name: str, colors: dict, start, x1,
-                    vol_s: pd.Series) -> tuple[go.Figure, pd.DataFrame]:
+                    vol_s: pd.Series, log_scale: bool = False) -> tuple[go.Figure, pd.DataFrame]:
     """CE-SHARE: the race's suspense as stacked areas of what each candidate
-    carries; the top edge is the race's entropy. Returns (figure, the slice)."""
+    carries, the top edge being the race's entropy — or, on a log scale (where
+    areas cannot stack), one line per candidate. Returns (figure, the slice)."""
     sh = C["share"]
     cols = [c for c in sh.columns if c.startswith(race + "|")]
     sub = sh.loc[sh.index >= start, cols]
+    vol_win = vol_s.loc[vol_s.index >= start]
     fig = go.Figure()
-    _ce_vol_bars(fig, vol_s.loc[vol_s.index >= start], f"{race_name} $%{{y:,.0f}} traded<extra></extra>", 0.3)
-    for c in cols:
+    _ce_vol_bars(fig, vol_win, f"{race_name} $%{{y:,.0f}} traded<extra></extra>", 0.3)
+
+    def band(c: str) -> tuple[str, str]:
         name = c.split("|", 1)[1]
-        label = {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(name, name)
-        color = {CE_REST: CE_REST_COLOR, CE_OTHER: CE_OTHER_COLOR}.get(name, colors.get(name, "#666"))
-        fig.add_scatter(
-            x=sub.index, y=sub[c].values, name=label, mode="lines", stackgroup="carried",
-            line=dict(width=0.6, color="#fff"), fillcolor=color,
-            hovertemplate=f"{label}: %{{y:.3f}} b<extra></extra>",
-        )
+        return ({CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(name, name),
+                {CE_REST: CE_REST_COLOR, CE_OTHER: CE_OTHER_COLOR}.get(name, colors.get(name, "#666")))
+
     total = sub.sum(axis=1)
-    fig.add_scatter(
-        x=total.index, y=total.values, name="Race suspense", mode="lines",
-        line=dict(color=NAVY, width=2.0), hovertemplate="Race suspense %{y:.3f} b<extra></extra>",
-    )
-    top = float(total.max()) if len(total) else 1.0
-    if len(total) and np.isfinite(total.iloc[-1]):
-        fig.add_annotation(x=total.index[-1], y=0.985, xref="x", yref="paper",
-                           text=f"{float(total.iloc[-1]):.2f} b", showarrow=False, bgcolor=NAVY,
-                           font=dict(color="#fff", size=10.5), borderpad=3, xanchor="right",
-                           yanchor="top", xshift=-14)
-    # the wordmark sits inside the grey cap (it would meet the tag at the top right)
-    _ce_time_axes(fig, start, x1, wm_y=0.80, wm_color="rgba(255,255,255,0.42)")
+    last = float(total.iloc[-1]) if len(total) else float("nan")
+    log_bounds = None
+    if log_scale:
+        # stacking is addition, which a log axis cannot show: the same bands as lines
+        drawn = []
+        for c in _ce_share_series(sub, True):
+            s_ = sub[c].where(sub[c] > 0).dropna()        # a zero is a gap, not a point
+            label, color = band(c)
+            fig.add_scatter(x=s_.index, y=s_.values, name=label, mode="lines",
+                            line=dict(color=color, width=2.0),
+                            hovertemplate=f"{label}: %{{y:.3f}} b<extra></extra>")
+            drawn.append(s_)
+        fig.add_scatter(x=total.index, y=total.values, name="Race suspense", mode="lines",
+                        line=dict(color=NAVY, width=2.4), hovertemplate="Race suspense %{y:.3f} b<extra></extra>")
+        y1_extra, y2_extra, l_lo, l_hi = _log_axis(drawn + [total], vol_win)
+        log_bounds = (l_lo, l_hi)
+        if np.isfinite(last):
+            fig.add_annotation(x=total.index[-1], yref="paper",
+                               y=(math.log10(last) - l_lo) / (l_hi - l_lo), text=f"{last:.2f} b",
+                               showarrow=False, bgcolor=NAVY, font=dict(color="#fff", size=10.5),
+                               borderpad=3, xanchor="right", yanchor="bottom", yshift=8, xshift=-14)
+        wm_y, wm_color = 0.93, "#DEDEDE"
+    else:
+        for c in cols:                                  # the leader at the bottom, the long tail on top
+            label, color = band(c)
+            fig.add_scatter(
+                x=sub.index, y=sub[c].values, name=label, mode="lines", stackgroup="carried",
+                line=dict(width=0.6, color="#fff"), fillcolor=color,
+                hovertemplate=f"{label}: %{{y:.3f}} b<extra></extra>",
+            )
+        fig.add_scatter(
+            x=total.index, y=total.values, name="Race suspense", mode="lines",
+            line=dict(color=NAVY, width=2.0), hovertemplate="Race suspense %{y:.3f} b<extra></extra>",
+        )
+        if np.isfinite(last):
+            fig.add_annotation(x=total.index[-1], y=0.985, xref="x", yref="paper", text=f"{last:.2f} b",
+                               showarrow=False, bgcolor=NAVY, font=dict(color="#fff", size=10.5),
+                               borderpad=3, xanchor="right", yanchor="top", xshift=-14)
+        y1_extra = {"range": [0, (float(total.max()) if len(total) else 1.0) * 1.1]}
+        y2_extra = {"range": [0, max(float(vol_win.quantile(0.98)) if len(vol_win) else 1.0, 1.0) * 4.5]}
+        # the wordmark sits inside the grey cap (it would meet the tag at the top right)
+        wm_y, wm_color = 0.80, "rgba(255,255,255,0.42)"
+    _ce_time_axes(fig, start, x1, wm_y=wm_y, wm_color=wm_color)
     fig.update_layout(
-        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, range=[0, top * 1.1],
-                   tickfont=dict(size=11, color="#666"), ticklabelposition="inside",
+        yaxis=dict(side="right", gridcolor=GRID, zeroline=False, tickfont=dict(size=11, color="#666"),
+                   ticklabelposition="inside", type="log" if log_bounds else "linear", **y1_extra,
                    title=dict(text="suspense carried, bits", font=dict(size=11, color="#666"))),
         yaxis2=dict(overlaying="y", side="left", showgrid=False, showline=False, showticklabels=False,
-                    range=[0, max(float(vol_s.quantile(0.98)) if len(vol_s) else 1.0, 1.0) * 4.5]),
+                    type="log" if log_bounds else "linear", **y2_extra),
     )
     return fig, sub
 
@@ -2230,15 +2276,44 @@ def _ce_mix(v: float, end: str) -> str:
                                    for i in (1, 3, 5))
 
 
+def _ce_scale(n: int = 41) -> list[list]:
+    """That scale as 41 stops, each mixed here. Left to Plotly, a three-stop
+    scale is blended its own way and a cell's fill came out a different colour
+    from the one its figure was set against."""
+    return [[i / (n - 1), _ce_mix(-1.0 + 2.0 * i / (n - 1), CE_ALLY if 2 * i > n - 1 else CE_RIVAL)]
+            for i in range(n)]
+
+
+def _ce_link_read(direct: float) -> tuple[str, str]:
+    """(colour, word) of a link, by its direct link's sign: green an ally, red a
+    rival, grey when the link is too small to have a direction or there is no
+    estimate of it."""
+    if not np.isfinite(direct):
+        return CE_NO_LINK, "no direct estimate"
+    if abs(direct) < CE_LINK_MIN:
+        return CE_NO_LINK, "no link either way"
+    return (CE_ALLY, "ally") if direct > 0 else (CE_RIVAL, "rival")
+
+
+def _ce_label_ink(fill: str, sure: bool) -> str:
+    """A cell's figure: full contrast when the link can be told from zero, a
+    dimmed one when it cannot."""
+    base = _ink_for(fill)
+    if sure:
+        return base
+    return "#d9dce3" if base == "#fff" else "#9aa3b2"
+
+
 def _ce_dep_heat(rows_c: list[str], cols_c: list[str], lookup: dict, square: bool,
-                 partial: bool, conf: int) -> go.Figure:
-    """CE-DEP's heatmap: ρ̂ for every pair in the group (a lower triangle within
-    a race, the full Dem × GOP grid across parties). Cells the data cannot tell
-    from zero are drawn washed out."""
+                 direct: bool, conf: int) -> go.Figure:
+    """CE-DEP's grid: one cell per pair in the group (a lower triangle within a
+    race, the full Dem × GOP grid across parties), filled with the link's value
+    from one colorbar. What the data cannot pin down is said by the figure
+    instead of the fill: bold when the link can be told from zero, grey when
+    it cannot — so a colour always means the same value, wherever it is."""
     n_r, n_c = len(rows_c), len(cols_c)
     xs, ys = [_ce_short(c) for c in cols_c], [_ce_short(c) for c in rows_c]
     z = np.full((n_r, n_c), np.nan)
-    flat = np.full((n_r, n_c), np.nan)             # the within-noise cells, drawn faded
     text = [[""] * n_c for _ in range(n_r)]
     ink = [[INK] * n_c for _ in range(n_r)]
     custom = [[None] * n_c for _ in range(n_r)]
@@ -2249,38 +2324,42 @@ def _ce_dep_heat(rows_c: list[str], cols_c: list[str], lookup: dict, square: boo
             r = lookup.get((a, b)) or lookup.get((b, a))
             if r is None:
                 continue
-            v = r["rho_partial"] if partial else r["rho"]
+            v = r["rho_partial"] if direct else r["rho"]
             if not np.isfinite(v):
                 continue
-            # cannot tell from zero: the interval covers it (raw), or |ρ| is under
-            # two standard errors (partial, which has no interval of its own)
-            noise = ((r["lo"] <= 0.0 <= r["hi"]) if not partial
-                     else abs(v) < 2.0 / math.sqrt(max(r["n_partial"], 1)))
-            (flat if noise else z)[i, j] = v
-            text[i][j] = f"{v:+.2f}".replace("-", "−")
-            ink[i][j] = "#9aa3b2" if noise else _ink_for(_ce_mix(v, BLUE if v >= 0 else CRIMSON))
-            custom[i][j] = [a, b, r["rho"], r["lo"], r["hi"], r["n"], r["rho_partial"], r["n_partial"]]
-    common = dict(zmin=-1.0, zmax=1.0, x=xs, y=ys)
-    hover = ("%{customdata[0]} × %{customdata[1]}<br>ρ̂ %{customdata[2]:+.3f} · " + str(conf)
-             + "% interval [%{customdata[3]:+.3f}, %{customdata[4]:+.3f}] · n = %{customdata[5]}"
-             "<br>partial ρ̂ %{customdata[6]:+.3f} (n = %{customdata[7]})<extra></extra>")
+            # told from zero? the plain link's interval excludes it; a direct link has
+            # no interval of its own, so two standard errors stand in for one
+            sure = ((abs(v) >= 2.0 / math.sqrt(max(r["n_partial"], 1))) if direct
+                    else not (r["lo"] <= 0.0 <= r["hi"]))
+            z[i, j] = v
+            text[i][j] = (f"<b>{v:+.2f}</b>" if sure else f"{v:+.2f}").replace("-", "−")
+            ink[i][j] = _ce_label_ink(_ce_mix(v, CE_ALLY if v >= 0 else CE_RIVAL), sure)
+            custom[i][j] = [a, b, r["rho"], r["lo"], r["hi"], r["n"], r["rho_partial"],
+                            "can" if sure else "cannot"]
+    shown, other, k_shown, k_other = ("direct", "plain", 6, 2) if direct else ("plain", "direct", 2, 6)
+    hover = (f"%{{customdata[0]}} × %{{customdata[1]}}<br>{shown} link ρ̂ %{{customdata[{k_shown}]:+.3f}}"
+             f" · {other} link %{{customdata[{k_other}]:+.3f}}<br>90% interval of the plain link "
+             f"[%{{customdata[3]:+.3f}}, %{{customdata[4]:+.3f}}] · n = %{{customdata[5]}}"
+             "<br>%{customdata[7]} be told from zero<extra></extra>")
     fig = go.Figure()
-    fig.add_heatmap(z=flat, colorscale=[[0, "#f6d6d6"], [0.5, "#fff"], [1, "#d9e4f9"]],
-                    customdata=custom, hovertemplate=hover, showscale=False, **common)
-    fig.add_heatmap(z=z, colorscale=[[0, CRIMSON], [0.5, "#fff"], [1, BLUE]], customdata=custom,
-                    hovertemplate=hover, xgap=2, ygap=2,
-                    colorbar=dict(len=0.55, thickness=10, ticklen=4, tickvals=[-1, -0.5, 0, 0.5, 1],
-                                  tickfont=dict(size=10, color="#666"), title=dict(text="ρ̂", side="top")),
-                    **common)
-    # the cell labels: a text layer, because a heatmap's own text takes one colour
+    fig.add_heatmap(
+        z=z, colorscale=_ce_scale(), zmin=-1.0, zmax=1.0, x=xs, y=ys, xgap=2, ygap=2,
+        customdata=custom, hovertemplate=hover,
+        colorbar=dict(len=0.55, thickness=10, ticklen=4, tickvals=[-1, -0.5, 0, 0.5, 1],
+                      ticktext=["−1", "−0.5", "0", "+0.5", "+1"], tickfont=dict(size=10, color="#666"),
+                      title=dict(text="rivals ← ρ̂ → allies", side="top",
+                                 font=dict(size=11, color="#666"))),
+    )
+    # the cell figures: a text layer, because a heatmap's own text takes one colour
     fig.add_scatter(x=[b for _ in ys for b in xs], y=[a for a in ys for _ in xs],
                     mode="text", text=[t for row in text for t in row],
                     textfont=dict(size=11, color=[c for row in ink for c in row]),
                     hoverinfo="skip", showlegend=False)
     fig.update_xaxes(side="top", tickfont=dict(size=11, color=INK), showgrid=False, zeroline=False,
-                     ticks="", ticklen=6)
+                     ticks="", ticklen=6, title=None if square else dict(text="Republicans", standoff=6))
     fig.update_yaxes(autorange="reversed", tickfont=dict(size=11, color=INK), showgrid=False,
-                     zeroline=False, ticks="", ticklen=6)
+                     zeroline=False, ticks="", ticklen=6,
+                     title=None if square else dict(text="Democrats", standoff=6))
     fig.update_layout(height=450, margin=dict(l=10, r=10, t=10, b=10), paper_bgcolor="#fff",
                       plot_bgcolor="#fff", hovermode="closest")
     return fig
@@ -2339,41 +2418,42 @@ def _ce_pair_fig(R: pd.DataFrame, g: str, a: str, b: str) -> go.Figure | None:
     return fig
 
 
-def _ce_one_fig(rows: list[dict]) -> go.Figure:
-    """CE-ONE's bars: every other candidate's link with the candidate, holding
-    the rest of the group fixed (partial ρ̂), the plain link marked alongside."""
+def _ce_one_fig(cand: str, links: list[dict]) -> go.Figure:
+    """CE-ONE's bars: for every other candidate in the group, the share of
+    their daily moves that `cand` alone accounts for (holding the rest of the
+    group fixed). Unlike a correlation it has a direction — it is not the same
+    question as what accounts for `cand`'s own moves — and the colour says
+    which way the link runs: green, they rise and fall together; red, one
+    gains as the other loses; grey, too small to say."""
+    sh = _ce_short(cand)
+    links = sorted(links, key=lambda r: r["share"], reverse=True)      # the biggest effect on top
 
-    def key(r: dict) -> float:
-        return r["partial"] if np.isfinite(r["partial"]) else r["rho"]
+    read = [_ce_link_read(r["direct"]) for r in links]        # (colour, word) per bar
 
-    rows = sorted(rows, key=key)
     fig = go.Figure()
-    if rows:
-        xs = [key(r) for r in rows]
-        fig.add_bar(
-            y=[r["other"] for r in rows], x=xs, orientation="h", width=0.62,
-            marker_color=[BLUE if x >= 0 else CRIMSON for x in xs],
-            text=[f"{x:+.2f}" for x in xs], textposition="outside", textfont=dict(size=11, color=INK),
-            customdata=[[r["rho"], r["lo"], r["hi"], r["n"]] for r in rows],
-            hovertemplate=("%{y}<br>partial ρ̂ %{x:+.3f} · raw ρ̂ %{customdata[0]:+.3f}"
-                           " · 90% [%{customdata[1]:+.3f}, %{customdata[2]:+.3f}] · n = %{customdata[3]}"
-                           "<extra></extra>"),
-        )
-        fig.add_scatter(
-            y=[r["other"] for r in rows], x=[r["rho"] for r in rows], mode="markers",
-            marker=dict(symbol="diamond", size=10, color="#fff", line=dict(color=INK, width=1.6)),
-            hoverinfo="skip", showlegend=False,
-        )
-    lim = max(0.5, 1.2 * max((abs(key(r)) for r in rows), default=0.0))
-    step = 0.1 if lim <= 0.55 else 0.2
-    ticks = [round(-lim + i * step, 2) for i in range(int(round(2 * lim / step)) + 1)]
-    fig.add_vline(x=0.0, line_dash="dot", line_color="#8d93a3", line_width=1.2)
-    fig.update_xaxes(range=[-lim, lim], tickvals=ticks, ticktext=[f"{t:+.1f}" for t in ticks],
-                     showgrid=False, zeroline=False, tickfont=dict(size=11, color="#666"),
-                     title=dict(text="ρ̂  (−1: always move opposite · +1: always move together)",
+    if links:
+        ys = [r["other"] for r in links]
+        pts = [100.0 * r["share"] for r in links]
+        custom = [[100.0 * r["share"], r["direct"], r["plain"], r["lo"], r["hi"], r["n"], word]
+                  for r, (_, word) in zip(links, read)]
+        hover = (f"%{{y}} · %{{customdata[6]}}<br>{sh} alone accounts for %{{customdata[0]:.1f}} points "
+                 "of their daily moves<br>direct link ρ̂ %{customdata[1]:+.3f} · plain link "
+                 "%{customdata[2]:+.3f}<br>90% interval of the plain link [%{customdata[3]:+.3f}, "
+                 "%{customdata[4]:+.3f}] · n = %{customdata[5]}<extra></extra>")
+        fig.add_bar(y=ys, x=pts, orientation="h", width=0.6,
+                    marker_color=[color for color, _ in read],
+                    customdata=custom, hovertemplate=hover)
+        fig.add_scatter(y=ys, x=pts, mode="text", text=[f"{p:.1f}" for p in pts], textposition="middle right",
+                        textfont=dict(size=11, color=INK), hoverinfo="skip", showlegend=False,
+                        cliponaxis=False)
+    lim = 1.15 * max([100.0 * r["share"] for r in links], default=0.0) + 0.6
+    step = next(st for st in (1, 2, 5, 10, 20, 25, 50) if lim / st <= 6)
+    fig.update_xaxes(range=[0, lim], dtick=step, tickformat=".0f", showgrid=True, gridcolor=GRID,
+                     zeroline=False, tickfont=dict(size=11, color="#666"),
+                     title=dict(text=f"points of the other candidate’s daily moves that {sh} accounts for",
                                 font=dict(size=11, color="#666"), standoff=8))
     fig.update_yaxes(autorange="reversed", tickfont=dict(size=11.5, color=INK), showgrid=False, zeroline=False)
-    fig.update_layout(height=110 + 36 * len(rows), margin=dict(l=10, r=10, t=10, b=10), bargap=0.25,
+    fig.update_layout(height=110 + 36 * len(links), margin=dict(l=10, r=10, t=10, b=10), bargap=0.35,
                       paper_bgcolor="#fff", plot_bgcolor="#fff", hovermode="closest", showlegend=False)
     return fig
 
@@ -2440,15 +2520,17 @@ def _ce_board_html(board: list[dict], races: dict, q_min_p: float) -> str:
 
 
 def _ce_dep_summary(dep: pd.DataFrame, window: str) -> str:
-    """Per group, the most negative and most positive raw ρ̂ of the window."""
+    """Per group, the most negative and most positive plain link of the window
+    among those the data can tell from zero."""
     out = []
     for g, name in CE_GROUPS.items():
-        cur = dep[(dep["window"] == window) & (dep["group"] == g) & dep["rho"].notna()]
+        cur = dep[(dep["window"] == window) & (dep["group"] == g) & dep["rho"].notna()
+                  & ((dep["lo"] > 0.0) | (dep["hi"] < 0.0))]
         if cur.empty:
+            out.append(f"<b>{name}</b>: no link can be told from zero")
             continue
         lo, hi = cur.loc[cur["rho"].idxmin()], cur.loc[cur["rho"].idxmax()]
-        s = (f"<b>{name}</b>: strongest rivalry {_ce_pair_label(lo['a'], lo['b'])} {_rho(lo['rho'], 2)}"
-             f" (90% {_rho(lo['lo'], 2)} to {_rho(lo['hi'], 2)})")
+        s = f"<b>{name}</b>: strongest rivalry {_ce_pair_label(lo['a'], lo['b'])} {_rho(lo['rho'], 2)}"
         if hi["rho"] > 0.0:
             s += f" &middot; strongest ally {_ce_pair_label(hi['a'], hi['b'])} {_rho(hi['rho'], 2)}"
         out.append(s)
@@ -2495,7 +2577,7 @@ def render_candidate_panel() -> None:
     st.markdown(
         f"""
 <div class="h2-name">CoBOE Candidate Entropy Indices<span class="tkr">CE</span></div>
-<div class="ans-strip">{"".join(cards)}</div>
+<div class="ans-strip ce-strip">{"".join(cards)}</div>
 """,
         unsafe_allow_html=True,
     )
@@ -2522,7 +2604,7 @@ def render_candidate_panel() -> None:
     with zw3:
         scale_choice = (st.radio("Scale", ["Linear", "Log"], index=0, horizontal=True,
                                  key="scale_ce", label_visibility="collapsed")
-                        if vmode == "path" else "Linear")
+                        if time_view else "Linear")            # both time charts, as on the VIX tab
     lw1, lw2, lw3, lw4 = st.columns([3.7, 3.4, 0.3, 1.0], gap="small", vertical_alignment="center")
     with lw1:
         vlabel = st.selectbox("Candidate Entropy view", list(CE_VIEWS), index=0,
@@ -2567,19 +2649,27 @@ def render_candidate_panel() -> None:
             race = st.radio("Race", list(CE_GROUPS)[:3], index=0, horizontal=True, key="race_ce",
                             format_func=lambda k: CE_GROUPS[k], label_visibility="collapsed")
         with sw2:
-            names = [c.split("|", 1)[1] for c in C["share"].columns if c.startswith(race + "|")]
-            st.markdown('<div class="chart-legend cm>' + "".join(
+            sh_cols = [c for c in C["share"].columns if c.startswith(race + "|")]
+            sub = C["share"].loc[C["share"].index >= start, sh_cols]
+            # the bands drawn: on a log axis, those that are ever above zero
+            drawn = set(_ce_share_series(sub, scale_choice == "Log"))
+            chips = "".join(
                 lg({CE_REST: CE_REST_COLOR, CE_OTHER: CE_OTHER_COLOR}.get(n, colors.get(n, "#666")),
-                   {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(n, n)) for n in names)
-                + '<span class="lg"><span class="lg-bar"></span>Volume ($), this race</span>'
-                + '</div>', unsafe_allow_html=True)
+                   {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(n, n))
+                .replace('class="lg">', f'class="lg" style="opacity:{0.35 if c not in drawn else 1}">', 1)
+                for c, n in ((c, c.split("|", 1)[1]) for c in sh_cols))
+            st.markdown('<div class="chart-legend cm">' + chips
+                        + '<span class="lg"><span class="lg-bar"></span>Volume ($), this race</span>'
+                        + ('<span class="lg" style="color:#8d93a3">log scale: one line per candidate, '
+                           'since areas cannot stack on it</span>' if scale_choice == "Log" else "")
+                        + '</div>', unsafe_allow_html=True)
     else:
         with sw1:
             group = st.radio("Group", list(CE_GROUPS), index=0, horizontal=True, key="group_ce",
                              format_func=lambda k: CE_GROUP_SHORT[k], label_visibility="collapsed")
         with sw2:
             if vmode == "dep":
-                est = st.radio("Estimate", ["Raw ρ̂", "Partial ρ̂"], index=0, horizontal=True,
+                est = st.radio("Link", ["Plain link", "Direct link"], index=0, horizontal=True,
                                key="est_ce", label_visibility="collapsed")
             else:
                 cand = st.selectbox("Candidate", S["groups"][group]["candidates"], index=0,
@@ -2606,7 +2696,8 @@ def render_candidate_panel() -> None:
     elif vmode == "share":
         mkt = load_market(CE_RACE_KEY[race])
         vol_s = mkt[2]["dollars"] if mkt else pd.Series(dtype=float)
-        fig, sub = _ce_share_chart(C, race, CE_GROUPS[race], colors, start, x1, vol_s)
+        fig, sub = _ce_share_chart(C, race, CE_GROUPS[race], colors, start, x1, vol_s,
+                                   log_scale=scale_choice == "Log")
         st.plotly_chart(fig, **plot_kw)
         now = sub.iloc[-1] if len(sub) else pd.Series(dtype=float)
         named = [c for c in sub.columns if CE_REST not in c and CE_OTHER not in c]
@@ -2616,8 +2707,9 @@ def render_candidate_panel() -> None:
             f'{float(now[named].sum()):.2f} b, {CE_REST_LABEL.lower()} {float(now.get(race + "|" + CE_REST, 0.0)):.2f} b'
             f' and {CE_OTHER_LABEL.lower()} {float(now.get(race + "|" + CE_OTHER, 0.0)):.2f} b '
             f'&middot; a candidate&rsquo;s band is its own odds &times; its bits</div>', unsafe_allow_html=True)
-        dl_df = sub.rename(columns={c: {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(
-            c.split("|", 1)[1], c.split("|", 1)[1]) for c in sub.columns})
+        dl_df = sub[[c for c in sub.columns if c in drawn]].rename(
+            columns={c: {CE_REST: CE_REST_LABEL, CE_OTHER: CE_OTHER_LABEL}.get(
+                c.split("|", 1)[1], c.split("|", 1)[1]) for c in sub.columns})
         dl_df.insert(0, "Race suspense", sub.sum(axis=1))
         dl_name = f"CE-SHARE_{race}_{zoom_choice}.csv"
     elif vmode == "dep":
@@ -2629,12 +2721,14 @@ def render_candidate_panel() -> None:
         with c1:
             st.markdown(
                 f'<div class="vrs-title">Who moves with whom</div><div class="vrs-sub">{CE_GROUPS[group]} '
-                f'&middot; {window} window &middot; {"partial" if est == "Partial ρ̂" else "raw"} ρ̂ of daily '
-                'probit innovations &middot; washed-out cells cannot be told from zero &middot; '
-                'blank: no estimate</div>',
+                f'&middot; {window} window &middot; '
+                + ("direct link: a pair&rsquo;s moves with every other candidate in the group held fixed"
+                   if est == "Direct link" else
+                   "plain link: the correlation of two candidates&rsquo; daily moves")
+                + f' &middot; bold: can be told from zero at {conf}% &middot; grey: cannot &middot; blank: no estimate</div>',
                 unsafe_allow_html=True)
             st.plotly_chart(_ce_dep_heat(rows_c, cols_c, lookup, spec.get("a") is None,
-                                         est == "Partial ρ̂", conf), **plot_kw)
+                                         est == "Direct link", conf), **plot_kw)
         with c2:
             pairs = ([(a, b) for i, a in enumerate(rows_c) for b in rows_c[i + 1:]] if spec.get("a") is None
                      else [(a, b) for a in rows_c for b in cols_c])
@@ -2661,41 +2755,64 @@ def render_candidate_panel() -> None:
         dl_df = Dg.sort_values("rho").reset_index(drop=True)
         dl_name = f"CE-DEP_{group}_{window}.csv"
     else:
+        members = S["groups"][group]["candidates"]
         O = one[(one["window"] == window) & (one["group"] == group)]
         r2 = O.loc[O["candidate"] == cand, "r2"]
         r2 = float(r2.iloc[0]) if len(r2) and np.isfinite(r2.iloc[0]) else None
         Dg = dep[(dep["window"] == window) & (dep["group"] == group)
                  & ((dep["a"] == cand) | (dep["b"] == cand))]
-        links = [{"other": r_.b if r_.a == cand else r_.a, "rho": r_.rho, "lo": r_.lo, "hi": r_.hi,
-                  "n": int(r_.n), "partial": r_.rho_partial} for r_ in Dg.itertuples() if np.isfinite(r_.rho)]
-        avg = float(O["r2"].mean()) if len(O) and O["r2"].notna().any() else None
-        rival = min(links, key=lambda r_: r_["rho"]) if links else None
-        ally = max(links, key=lambda r_: r_["rho"]) if links else None
-        has_ally = ally is not None and ally["rho"] >= 0.02      # a +0.01 is no ally
+        links = []
+        for r_ in Dg.itertuples():
+            if not np.isfinite(r_.rho):
+                continue
+            # what cand alone accounts for of the other's moves: the pair's own direction
+            other, share = (r_.b, r_.a_on_b) if r_.a == cand else (r_.a, r_.b_on_a)
+            links.append({"other": other, "share": share if np.isfinite(share) else 0.0,
+                          "direct": r_.rho_partial, "plain": r_.rho, "lo": r_.lo, "hi": r_.hi,
+                          "n": int(r_.n)})
+        ranked = sorted(links, key=lambda r_: r_["share"], reverse=True)
+        top = ranked[0] if ranked else None
+        avg = float(np.mean([r_["share"] for r_ in links])) if links else None
+        with_link = [r_ for r_ in links if np.isfinite(r_["direct"])]
+        rival = min(with_link, key=lambda r_: r_["direct"]) if with_link else None
+        ally = max(with_link, key=lambda r_: r_["direct"]) if with_link else None
+        # a link inside ±CE_LINK_MIN is neither: a "strongest rival" of −0.01 is no rival
+        has_rival = rival is not None and _ce_link_read(rival["direct"])[1] == "rival"
+        has_ally = ally is not None and _ce_link_read(ally["direct"])[1] == "ally"
         sh = _ce_short(cand)
+
         cards = [
-            ("Share of moves explained", f"{100 * r2:.0f}%" if r2 is not None else "—",
-             f"R²: how much of {sh}&rsquo;s daily moves the other {len(links)} explain at once", NAVY),
-            ("Group average", f"{100 * avg:.0f}%" if avg is not None else "—",
-             "the same R², averaged over the group", INK),
-            ("Strongest rival", f"{rival['rho']:+.2f}" if rival else "—",
-             (f"with {_ce_short(rival['other'])} &middot; raw ρ̂ &middot; 90% [{rival['lo']:+.2f}, {rival['hi']:+.2f}]"
-              if rival else "no pair yet"), CRIMSON),
-            ("Strongest ally", f"{ally['rho']:+.2f}" if has_ally else "none",
-             (f"with {_ce_short(ally['other'])} &middot; raw ρ̂ &middot; 90% [{ally['lo']:+.2f}, {ally['hi']:+.2f}]"
-              if has_ally else "no candidate rises and falls with this one"), BLUE),
+            ("Accounts for most", f"{100 * top['share']:.1f} pts" if top else "—",
+             (f"of {_ce_short(top['other'])}&rsquo;s moves, {sh} alone &middot; "
+              f"{_ce_link_read(top['direct'])[1]}" if top else "no pair yet"), NAVY),
+            ("Average", f"{100 * avg:.1f} pts" if avg is not None else "—",
+             "per other candidate in the group", INK),
+            ("Strongest rival", f"{rival['direct']:+.2f}" if has_rival else "none",
+             (f"with {_ce_short(rival['other'])} &middot; plain link {rival['plain']:+.2f}"
+              if has_rival else "no candidate gains as this one loses"), CE_RIVAL),
+            ("Strongest ally", f"{ally['direct']:+.2f}" if has_ally else "none",
+             (f"with {_ce_short(ally['other'])} &middot; plain link {ally['plain']:+.2f}"
+              if has_ally else "no candidate rises and falls with this one"), CE_ALLY),
         ]
         st.markdown(
-            '<div class="ans-strip">' + "".join(
+            '<div class="ans-strip ce-strip">' + "".join(
                 f'<div class="acard" style="--c:{c}"><div class="aq">{q}</div><div class="av">{v}</div>'
-                f'<div class="ar">{s}</div></div>' for q, v, s, c in cards) + '</div>',
+                f'<div class="ar">{note}</div></div>' for q, v, note, c in cards) + '</div>',
             unsafe_allow_html=True)
         st.markdown(
-            f'<div class="vrs-title">What moves with {cand}</div><div class="vrs-sub">{CE_GROUPS[group]} '
-            f'&middot; {window} window &middot; bars: each link holding every other candidate fixed '
-            '(partial ρ̂) &middot; diamonds: the plain link (raw ρ̂)</div>', unsafe_allow_html=True)
+            f'<div class="vrs-title">Whose moves {cand} accounts for</div><div class="vrs-sub">{CE_GROUPS[group]} '
+            f'&middot; {window} window &middot; each bar: the share of that candidate&rsquo;s daily moves that '
+            f'{sh} alone accounts for, holding every other candidate in the group fixed'
+            + (f' &middot; for comparison, the other {len(members) - 1} explain {100 * r2:.0f}% of '
+               f'{sh}&rsquo;s own moves' if r2 is not None else "") + '</div>',
+            unsafe_allow_html=True)
+        st.markdown('<div class="chart-legend">' + lg(CE_ALLY, "ally: they rise and fall together")
+                    + lg(CE_RIVAL, "rival: one gains as the other loses")
+                    + lg(CE_NO_LINK, f"neither: the direct link is within &plusmn;{CE_LINK_MIN:.2f}")
+                    + '<span class="lg" style="color:#8d93a3">figures: points of their moves, accounted for by '
+                    f'{sh} alone</span></div>', unsafe_allow_html=True)
         if links:
-            st.plotly_chart(_ce_one_fig(links), **plot_kw)
+            st.plotly_chart(_ce_one_fig(cand, links), **plot_kw)
         else:
             st.info("This candidate has no pair with enough history in this window.")
         dl_df = pd.DataFrame(links)
@@ -2753,13 +2870,18 @@ candidate&rsquo;s odds times its bits: their share of the race&rsquo;s entropy, 
 shares of every candidate add up to the race&rsquo;s E in bits, which is what CE-SHARE
 stacks. <b>Who moves with whom.</b> Within each race, and across the two
 parties&rsquo; leading candidates, every liquid candidate&rsquo;s daily move is read on
-the probit scale and the correlations between them taken. The raw ρ̂ is the ordinary
-correlation of two candidates&rsquo; daily moves &mdash; negative when one gains as the
-other loses, positive when they rise and fall together, zero when a move in one says
-nothing about the other. The partial ρ̂ holds every other candidate in the group
-fixed, so a pair that moves together only because both track a third candidate shows
-a small partial next to a large raw ρ̂; and R² is the share of one candidate&rsquo;s
-moves that all the others explain at once. These are realized co-movements of thin
+the probit scale and the correlations between them taken. The plain link (the raw
+ρ̂) is the ordinary correlation of two candidates&rsquo; daily moves &mdash; negative when one
+gains as the other loses, positive when they rise and fall together, zero when a move
+in one says nothing about the other. The direct link (the partial ρ̂) holds every other
+candidate in the group fixed, so a pair that moves together only because both track a
+third candidate shows a small direct next to a large plain link. A candidate&rsquo;s
+<b>effect on another</b> (CE-ONE) is the share of the other&rsquo;s daily moves that the whole
+group explains with this candidate in it, less the share without them &mdash; what this
+candidate alone accounts for. Unlike a link it has a direction, the two being measured
+from different baselines; and because the others are held fixed it can exceed the
+plain link&rsquo;s own ρ². R² is the share of one candidate&rsquo;s moves that all the others
+explain at once. These are realized co-movements of thin
 markets&rsquo; closes (carried forward on untraded days), not causal links or the
 candidates&rsquo; intentions; intervals come from a seeded circular block bootstrap
 (10-day blocks); a candidate is liquid once priced at 5&cent; or better on 100 days; and a
@@ -2854,13 +2976,13 @@ These indices combine the three races to answer questions about general election
             r"""
 The **Candidate Entropy** tab does what the cross-market tab does for a party, for each candidate: how much of a race's suspense sits with one person, and whose odds rise and fall together. The three cards repeat each race's total suspense in bits - the number behind E.
 
-- **CE-PATH: a candidate's bits over time.** One line per candidate (pick up to 16; it opens on the six with the best presidency odds) and a **Reading** dropdown for what the line shows. The first three readings are the bits it would take to settle that candidate's fate, stage by stage, and they **add up exactly**: *bits to the presidency* = *bits to the nomination* + *bits to the general, if nominated*. The last of the three is the same implied electability the cross-market tab calls *Wins if nominated*, counted in bits instead: **0 bits means the general is a certainty if they are nominated, 1 bit a coin flip.** *Suspense carried* is a candidate's odds times their bits - **their share of the race's suspense** - and everyone's shares add up to the race's total. The last three readings simply plot the odds themselves, in percent, with a dotted line at the 50% coin flip. *P(pres | nom)* is published only while the nomination odds are at least 2% and the two markets agree that the general is no likelier than the nomination: elsewhere the line has a gap.
+- **CE-PATH: a candidate's bits over time.** One line per candidate (pick up to 16; it opens on the six with the best presidency odds) and a **Reading** dropdown for what the line shows. The first three readings are the bits it would take to settle that candidate's fate, stage by stage, and they **add up exactly**: *bits to the presidency* = *bits to the nomination* + *bits to the general, if nominated*. The last of the three is the same implied electability the cross-market tab calls *Wins if nominated*, counted in bits instead: **0 bits means the general is a certainty if they are nominated, 1 bit a coin flip.** *Suspense carried* is a candidate's odds times their bits - **their share of the race's suspense** - and everyone's shares add up to the race's total. The last three readings simply plot the odds themselves, in percent, with a dotted line at the 50% coin flip. *P(pres | nom)* is published only while the nomination odds are at least 2% and the two markets agree that the general is no likelier than the nomination: elsewhere the line has a gap. **Linear | Log** switches the scale, as on the Volatility Indices tab - most visible on the odds readings, where a long shot's line leaves the floor.
 
-- **CE-SHARE: the race's suspense, split by candidate.** One race at a time. Each band is one candidate's suspense carried, stacked so that **the top edge is the race's whole suspense** - the same number as the card. The grey cap is the long tail: everyone on the board who is not among the eight itemised, plus anyone unlisted. **It is usually the biggest band of all** - in a wide race most of the suspense sits with the field, not the frontrunners.
+- **CE-SHARE: the race's suspense, split by candidate.** One race at a time. Each band is one candidate's suspense carried, stacked so that **the top edge is the race's whole suspense** - the same number as the card. The grey cap is the long tail: everyone on the board who is not among the eight itemised, plus anyone unlisted. **It is usually the biggest band of all** - in a wide race most of the suspense sits with the field, not the frontrunners. **Linear | Log** switches the scale here too; areas cannot stack on a log axis, so the same bands become one line per candidate, breaking wherever a band is zero.
 
-- **CE-DEP: who moves with whom.** A grid of every pair among the eight most liquid candidates of a race (or the six leading Democrats against the six leading Republicans, under *Across parties*). Each cell is the ordinary correlation of the two candidates' daily moves: **blue when they rise and fall together, red when one gains as the other loses, white at zero.** A *washed-out* cell cannot be told from zero with 90% confidence - skip it. The chart beside it follows one pair's link through time, opening on the strongest pair of the window. The **Estimate** switch swaps the plain link for the **partial** one, which holds every other candidate in the group fixed: **a pair with a strong plain link and a weak partial one is two candidates tracking a third.** That is how a one-against-many dependence shows itself.
+- **CE-DEP: who moves with whom.** A grid of every pair among the eight most liquid candidates of a race (or the six leading Democrats against the six leading Republicans, under *Across parties*). Each cell is the ordinary correlation of the two candidates' daily moves: **green when they rise and fall together, red when one gains as the other loses, white at zero**, and deeper the further it is from zero. The colour is always the value; what the data cannot pin down is said by the figure instead - **bold, the link can be told from zero with 90% confidence; grey, it cannot.** Under *Across parties* most figures are grey at six months. (The red and green are the page's own, not the parties' blue and crimson, which in that grid would read as Democrat and Republican.) The chart beside it follows one pair's link through time, opening on the strongest pair of the window. The **Link** switch swaps the plain link for the **direct** one, which holds every other candidate in the group fixed: **a pair with a strong plain link and a weak direct one is two candidates tracking a third.** That is how a one-against-many dependence shows itself.
 
-- **CE-ONE: what moves a candidate.** One candidate against the rest of the group. **Share of moves explained** (R²) is how much of their daily moves all the others explain at once; the bars give each other candidate's link with them holding the rest fixed (the partial link), with the plain link marked as a diamond.
+- **CE-ONE: candidate effects on other candidates.** One candidate against the rest of the group. Each bar is **how much of another candidate's daily moves this candidate alone accounts for**, in points: the share of their moves the whole group explains with this candidate in it, less the share without them. It has a direction - what Vance accounts for of DeSantis's moves is not what DeSantis accounts for of Vance's - which a link does not have, the plain link being the same read from either side. The colour is the **direct link**: green when they rise and fall together, red when one gains as the other loses, grey when it is within ±0.02 - too small to have a direction. The cards name the candidate whose moves this one accounts for most, the average, and the strongest rival and ally by that direct link (a rival only from −0.02, an ally only from +0.02), each with its plain link alongside for comparison. The subtitle gives, the other way round, how much of *this* candidate's own moves the rest of the group explain at once (R²).
 
 Other NBs on this tab: **the candidate board** lists every candidate priced in both a primary and the general with their odds, their bits to the presidency split into nomination and general-if-nominated, and their 1D change; *thin* candidates (nomination odds under 2%) get no split. **Effective candidates** is 2^H, the **top-3 share** is the share of the suspense the three leaders carry, and **total correlation** is how much the candidates' separate "will they win?" questions overlap - zero if their odds were independent of one another.
 """
@@ -3090,10 +3212,11 @@ so $\text{PRES}=\text{NOM}+\text{GEN|NOM}$ exactly: the chain rule for surprisal
 
 **Co-movement.** For a group of liquid candidates, the daily innovations $\Delta z_{i,t}$ on the probit scale $z=\Phi^{-1}(\hat p)$, as in VRS:
 
-- *Raw $\hat\rho_{ij}$:* the Pearson correlation of $\Delta z_i$ and $\Delta z_j$ over the window.
-- *Partial $\hat\rho_{ij\cdot S}$:* $-\omega_{ij}/\sqrt{\omega_{ii}\omega_{jj}}$ from the precision matrix $\Omega=C^{-1}$ of the group's correlation matrix — the link between $i$ and $j$ with every other member held fixed. A pair that moves together only through a third candidate shows a large raw and a small partial link: the one-against-many reading.
+- *Raw $\hat\rho_{ij}$* (the grid's **plain link**): the Pearson correlation of $\Delta z_i$ and $\Delta z_j$ over the window.
+- *Partial $\hat\rho_{ij\cdot S}$* (the grid's **direct link**): $-\omega_{ij}/\sqrt{\omega_{ii}\omega_{jj}}$ from the precision matrix $\Omega=C^{-1}$ of the group's correlation matrix — the link between $i$ and $j$ with every other member held fixed. A pair that moves together only through a third candidate shows a large plain link and a small direct one: the one-against-many reading.
 - *$R^2_i$:* $1-1/(C^{-1})_{ii}$, the multiple correlation of $\Delta z_i$ on all the others — the share of $i$'s moves the group explains at once.
-- *Intervals and groups:* a seeded circular block bootstrap (1,000 resamples, 10-day blocks, 90%); a link is published after 120 paired days; the heatmap washes out cells whose interval spans zero (partials: $|\hat\rho|<2/\sqrt n$). Groups are the eight most liquid candidates of each race and the leading six Democrats against the leading six Republicans; windows are 6 months, 1 year and all. Liquid means ever priced at 5¢ or better on 100 days.
+- *Unique share $U_{ij}$:* $R^2_j-R^2_{j\setminus i}$, the share of $j$'s moves the group explains with $i$ in it less the share without $i$ — the squared semipartial correlation: what $i$ alone accounts for of $j$. By the precision matrix, $U_{ij}=\dfrac{1}{\omega_{jj}-\omega_{ij}^2/\omega_{ii}}-\dfrac{1}{\omega_{jj}}$ (the build checks both routes agree). Unlike a link it has a direction, $U_{ij}\ne U_{ji}$, the two being measured from different baselines; and since the others are held fixed it is not a part of the plain link's $\hat\rho^2$ and can exceed it. CE-ONE's bars are $100\,U_{ij}$, in points.
+- *Intervals and groups:* a seeded circular block bootstrap (1,000 resamples, 10-day blocks, 90%); a link is published after 120 paired days. A cell's fill is always its value; its figure is bold where the plain link's interval leaves zero out, grey where it cannot (a direct link has no interval of its own: bold when $|\hat\rho|\ge 2/\sqrt n$). Groups are the eight most liquid candidates of each race and the leading six Democrats against the leading six Republicans; windows are 6 months, 1 year and all. Liquid means ever priced at 5¢ or better on 100 days.
 - *Reading:* $\hat\rho<0$, the market trades the two as competing for the same voters; $\hat\rho>0$, as rising and falling together. These are realized co-movements of thin closes (carried forward on untraded days), not causation: nothing here says which candidate moved first.
 """
         )
@@ -3106,7 +3229,7 @@ so $\text{PRES}=\text{NOM}+\text{GEN|NOM}$ exactly: the chain rule for surprisal
 
 - *Standoff cards.* Each of the four answers is shown with its 90% interval and a change labelled **Intraday** (against the last completed close, when the latest tick is from the current day) or **1D** (against the prior close). **Joint history** is the number of daily innovations behind $\hat\rho$, and **Fréchet bounds on P(both)** is the envelope the marginals alone permit. The readout adds the two marginals, **P(both) 52-Week High / Low** (that answer's extremes over the trailing year's closes) and **Days to Jan 1, 2028** (calendar days to the deadline).
 
-- *Candidate Entropy tab.* The three **suspense** cards are each race's $H$ in bits with its 1D change — the number behind E, on its own scale. The **candidate board** lists every candidate priced in both a primary and the general: nomination and presidency odds, **Wins if nominated** ($q_i$), **Bits to the presidency** split into nomination and general-if-nominated (grey and unsplit for *thin* candidates, whose nomination odds are under 2%), **Suspense carried** ($c_i$ against the presidency) and the 1D change in presidency odds, in points. The readout adds **Effective candidates** ($2^H$), the **leader's share** and **top-3 share** of the suspense and **total correlation** $\sum_i h(\hat p_i)-H$.
+- *Candidate Entropy tab.* The three **suspense** cards are each race's $H$ in bits with its 1D change — the number behind E, on its own scale. The **candidate board** lists every candidate priced in both a primary and the general: nomination and presidency odds, **Wins if nominated** ($q_i$), **Bits to the presidency** split into nomination and general-if-nominated (grey and unsplit for *thin* candidates, whose nomination odds are under 2%), **Suspense carried** ($c_i$ against the presidency) and the 1D change in presidency odds, in points. The readout adds **Effective candidates** ($2^H$), the **leader's share** and **top-3 share** of the suspense and **total correlation** $\sum_i h(\hat p_i)-H$, and names the links of the window that can be told from zero. **CE-ONE**'s bars and cards are on the direct link, its bars in points of the other candidate's moves ($100\,U_{ij}$), its rival and ally cards with the plain link alongside; **CE-DEP**'s fill is the link's value on one red–white–green scale and its figure says whether the link can be told from zero.
 """
         )
 

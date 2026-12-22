@@ -15,6 +15,7 @@ Run (repo root):
 from __future__ import annotations
 
 import base64
+import html as html_lib
 import itertools
 import json
 import pathlib
@@ -83,7 +84,7 @@ def rerun(**state) -> AppTest:
     for label, nth, want in (("Zoom", CE_ZOOM_RADIO, state.get("ce_zoom")),
                              ("Scale", CE_SCALE_RADIO, state.get("ce_scale")),
                              ("Race", 0, state.get("ce_race")), ("Window", 0, state.get("ce_window")),
-                             ("Group", 0, state.get("ce_group")), ("Estimate", 0, state.get("ce_est"))):
+                             ("Group", 0, state.get("ce_group")), ("Link", 0, state.get("ce_est"))):
         if want is not None:
             radios = [w for w in _at.radio if w.proto.label == label]
             if radios[nth].value != want:
@@ -204,6 +205,30 @@ def short(name: str) -> str:
     """The tab's axis label for a candidate: the surname, suffixes kept."""
     parts = name.split()
     return " ".join(parts[-2:]) if parts[-1] in {"Jr.", "Sr.", "II", "III", "IV"} else parts[-1]
+
+
+def ce_cards() -> list[tuple[str, str, str]]:
+    """(label, value, caption) of the tab's own last row of cards, as rendered
+    (the other tabs' cards look alike, so they are read from the tab's own HTML)."""
+    html = page_html()
+    start = html.index('<div class="h2-name">CoBOE Candidate Entropy Indices')
+    html = html[start:html.find('<div class="h2-name">', start + 1)]     # this tab only: the tabs after it have cards too
+    found = re.findall(r'<div class="acard"[^>]*><div class="aq">([^<]*)</div><div class="av">([^<]*)</div>'
+                       r'<div class="ar">([^<]*)</div>', html)[-4:]
+    return [tuple(html_lib.unescape(part) for part in card) for card in found]     # as a visitor reads it
+
+
+def effects_of(dep: pd.DataFrame, window: str, group: str, cand: str) -> dict:
+    """(points, direct link): what `cand` alone accounts for of each other
+    candidate's moves, read from the pair's own side of the table."""
+    out = {}
+    rows = dep[(dep["window"] == window) & (dep["group"] == group) & dep["rho"].notna()]
+    for r in rows.itertuples():
+        if r.a == cand:
+            out[r.b] = (100 * r.a_on_b, r.rho_partial)
+        elif r.b == cand:
+            out[r.a] = (100 * r.b_on_a, r.rho_partial)
+    return out
 
 
 # ── tests ────────────────────────────────────────────────────────────────────
@@ -349,22 +374,62 @@ def test_candidate_share() -> None:
         assert file_name == f"CE-SHARE_{race}_All.csv", file_name
         assert csv_columns(csv) == ["Race suspense"] + [t["name"] for t in stack], csv_columns(csv)
 
+    # Linear/Log, as on the Volatility Indices tab: a log axis cannot stack, so the
+    # same bands become lines, breaking wherever a band touches zero (no logarithm there)
+    share = pd.read_parquet(ROOT / "candidate" / "data" / "db_candidate_share.parquet")
+    ce_rerun("CE-SHARE", zoom="6m", race="G", scale="Log")
+    f = ce_figures()[0]
+    assert f["layout"]["yaxis"]["type"] == "log"
+    assert not [t for t in f["data"] if t.get("stackgroup")]
+    names = {t["name"] for t in f["data"]}
+    assert {"Jon Ossoff", "Marco Rubio", "Everyone else on the board", "Unlisted", "Race suspense"} <= names
+    assert all((lambda a: (a[~np.isnan(a)] > 0).all())(arr(t["y"])) for t in f["data"] if t["type"] == "scatter")
+    ce_rerun("CE-SHARE", race="D")
+    f = ce_figures()[0]
+    unlisted = next(t for t in f["data"] if t["name"] == "Unlisted")         # above zero on some days only:
+    total = next(t for t in f["data"] if t["name"] == "Race suspense")       # a line with gaps, not a dropped band
+    col = share["D|__other__"].loc[pd.to_datetime(total["x"][0]):]        # the window the chart shows
+    assert len(unlisted["x"]) == int((col > 0).sum()) < len(col) and len(total["x"]) == len(col)
+    assert "Unlisted" in csv_columns(ce_download()[1])                        # and still in the CSV
+    ce_rerun("CE-SHARE", scale="Linear")
+    assert len([t for t in ce_figures()[0]["data"] if t.get("stackgroup")]) == 10
+
 
 def test_candidate_dep() -> None:
     """CE-DEP: the group's pair grid — a lower triangle within a race, the full
-    Dem × GOP grid across parties — opening on the strongest pair, with that
-    pair's expanding ρ̂ beside it."""
+    Dem × GOP grid across parties — one layer where a colour is the value and
+    the figure says whether the data can tell the link from zero, opening on
+    the strongest pair, with that pair's expanding ρ̂ beside it."""
     ce_rerun("CE-DEP", window="6m", group="D")
     heat, pair = ce_figures()
-    grid = next(t for t in heat["data"] if t["type"] == "heatmap" and t.get("showscale") is not False)
+    grids = [t for t in heat["data"] if t["type"] == "heatmap"]
+    assert len(grids) == 1                                   # one layer: a colour always means one value
+    grid = grids[0]
     names = CE_STATS["groups"]["D"]["candidates"]
     assert [short(n) for n in names] == grid["x"] == grid["y"]
+    scale = grid["colorscale"]
+    assert len(scale) == 41 and scale[20] == [0.5, "#ffffff"]      # every stop mixed by the app, white at zero
+    assert scale[0][1] == "#871400" and scale[-1][1] == "#00871d"  # the page's red and green: not the parties' blue
+    assert {scale[0][1], scale[-1][1]}.isdisjoint({BLUE := "#1B5FD9", "#C62828"})
     z = arr(grid["z"]).reshape(len(grid["y"]), len(grid["x"]))
-    faded = next(t for t in heat["data"] if t["type"] == "heatmap" and t.get("showscale") is False)
-    drawn = np.isfinite(z) | np.isfinite(arr(faded["z"]).reshape(z.shape))    # confident cells + washed-out ones
-    assert not drawn[np.triu_indices(len(names))].any()      # nothing on or above the diagonal
-    assert drawn[np.tril_indices(len(names), -1)].all()
+    assert np.isnan(z[np.triu_indices(len(names))]).all()     # nothing on or above the diagonal
+    assert np.isfinite(z[np.tril_indices(len(names), -1)]).all()
     assert float(np.nanmax(np.abs(z))) <= 1.0
+    dep = pd.read_parquet(ROOT / "candidate" / "data" / "db_candidate_dep.parquet")
+    plain = {(r_.a, r_.b): r_.rho for r_ in dep[(dep["window"] == "6m") & (dep["group"] == "D")].itertuples()}
+    for i, a in enumerate(names):                             # and every fill is that pair's own value
+        for j, b in enumerate(names):
+            want = plain.get((a, b), plain.get((b, a)))
+            filled = i > j and want is not None                # the lower triangle, and only with an estimate
+            assert np.isclose(z[i, j], want) if filled else np.isnan(z[i, j]), (a, b, z[i, j], want)
+    # the figure says what the fill cannot: bold where the 90% interval leaves zero out, grey inside it
+    figures, inks = heat["data"][1]["text"], heat["data"][1]["textfont"]["color"]
+    d_dep = dep[(dep["window"] == "6m") & (dep["group"] == "D")]
+    sure = d_dep[(d_dep["lo"] > 0) | (d_dep["hi"] < 0)]
+    assert sum(t.startswith("<b>") for t in figures) == len(sure)
+    grey = [c for t, c in zip(figures, inks) if t and not t.startswith("<b>")]
+    assert len(grey) == len(d_dep) - len(sure) and set(grey) == {"#9aa3b2"}
+    assert "plain link ρ̂ %{customdata[2]" in grid["hovertemplate"]      # the displayed link leads the tooltip
     # the strongest pair of the window (rival or ally) is the one the tab opens on
     st = CE_STATS["strongest"]["D"]
     top = max((st["rival"], st["ally"]), key=lambda r_: abs(r_["rho"]))
@@ -377,16 +442,22 @@ def test_candidate_dep() -> None:
     assert len(rho) >= CE_STATS["min_pair"] and float(np.nanmax(np.abs(rho))) <= 1.0
     file_name, csv = ce_download()
     assert file_name == "CE-DEP_D_6m.csv", file_name
-    assert {"a", "b", "n", "rho", "lo", "hi", "rho_partial"} <= set(csv.splitlines()[0].split(","))
+    assert {"a", "b", "n", "rho", "lo", "hi", "rho_partial", "a_on_b", "b_on_a"} <= set(csv.splitlines()[0].split(","))
 
-    ce_rerun("CE-DEP", group="X", est="Partial ρ̂")
+    ce_rerun("CE-DEP", group="X", est="Direct link")
     heat, pair = ce_figures()
-    grid = next(t for t in heat["data"] if t["type"] == "heatmap" and t.get("showscale") is not False)
+    grid = next(t for t in heat["data"] if t["type"] == "heatmap")
     assert len(grid["x"]) == len(CE_STATS["groups"]["X"]["b"]) and len(grid["y"]) == len(CE_STATS["groups"]["X"]["a"])
-    faded = next(t for t in heat["data"] if t["type"] == "heatmap" and t.get("showscale") is False)
-    drawn = np.isfinite(arr(grid["z"]).reshape(len(grid["y"]), len(grid["x"]))) | np.isfinite(
-        arr(faded["z"]).reshape(len(grid["y"]), len(grid["x"])))
+    assert heat["layout"]["xaxis"]["title"]["text"] == "Republicans"     # and the axes say who is who
+    assert heat["layout"]["yaxis"]["title"]["text"] == "Democrats"
+    drawn = np.isfinite(arr(grid["z"]).reshape(len(grid["y"]), len(grid["x"])))
     assert drawn.sum() >= 30                                 # a full grid, not a triangle
+    assert "direct link ρ̂ %{customdata[6]" in grid["hovertemplate"]
+    # a direct link has no interval of its own: bold from two standard errors, grey inside them
+    figures = heat["data"][1]["text"]
+    d_x = dep[(dep["window"] == "6m") & (dep["group"] == "X") & dep["rho_partial"].notna()]
+    assert len(figures) == len(d_x) == 36
+    assert sum(t.startswith("<b>") for t in figures) == int((d_x["rho_partial"].abs() >= 2.0 / np.sqrt(d_x["n_partial"])).sum())
     assert _at.get_by_key("pair_ce_X").value                  # its own pair dropdown, opening on its own strongest
     ce_rerun("CE-DEP", window="1y")
     assert ce_download()[0] == "CE-DEP_X_1y.csv"
@@ -396,38 +467,70 @@ def test_candidate_dep() -> None:
 
 
 def test_candidate_one() -> None:
-    """CE-ONE: a candidate against the rest of its group — the headline cards
-    and one bar per other candidate; switching group or candidate re-plots."""
+    """CE-ONE · candidate effects on other candidates: for the chosen candidate,
+    how much of each other candidate's moves it alone accounts for — a share
+    with a direction — coloured by the same direct links the cards report."""
+    assert "CE-ONE · candidate effects on other candidates" in _at.get_by_key("variant_ce").options
     ce_rerun("CE-ONE", window="6m", group="R")
     gop = CE_STATS["groups"]["R"]["candidates"]
-    assert _at.get_by_key("cand_ce_R").value == gop[0]
+    cand = gop[0]
+    assert _at.get_by_key("cand_ce_R").value == cand
+    dep = pd.read_parquet(ROOT / "candidate" / "data" / "db_candidate_dep.parquet")
+    d_dep = dep[(dep["window"] == "6m") & (dep["group"] == "R") & dep["rho"].notna()]
+    assert (d_dep["a_on_b"] - d_dep["b_on_a"]).abs().max() > 1e-6        # the share has a direction
+    want = effects_of(dep, "6m", "R", cand)
     f = ce_figures()[0]
     bars = next(t for t in f["data"] if t["type"] == "bar" and t.get("orientation") == "h")
-    # one bar per other candidate that has an estimate (a price pinned at the floor has none)
-    dep = pd.read_parquet(ROOT / "candidate" / "data" / "db_candidate_dep.parquet")
-    linked = dep[(dep["window"] == "6m") & (dep["group"] == "R") & dep["rho"].notna()
-                 & ((dep["a"] == gop[0]) | (dep["b"] == gop[0]))]
-    assert sorted(bars["y"]) == sorted(b if a == gop[0] else a for a, b in zip(linked["a"], linked["b"])), bars["y"]
-    xs = dict(zip(bars["y"], arr(bars["x"])))
-    assert all(abs(v) <= 1.0 for v in xs.values())
-    # each bar is the link that holds the other candidates fixed, not the plain one
-    rival = linked[linked["a"].isin({"Ron DeSantis", gop[0]}) & linked["b"].isin({"Ron DeSantis", gop[0]})].iloc[0]
-    assert abs(rival["rho"] - rival["rho_partial"]) > 0.02          # the two differ for this pair
-    assert np.isclose(xs["Ron DeSantis"], rival["rho_partial"], atol=1e-5), (xs["Ron DeSantis"], rival["rho_partial"])
-    html = page_html()
-    for text in ("Share of moves explained", "Group average", "Strongest rival", "Strongest ally", "The Candidate Board"):
-        assert text in html, text
-    assert "with DeSantis" in html                           # J.D. Vance's strongest rival: Ron DeSantis
+    assert not [t for t in f["data"] if t.get("marker", {}).get("symbol")]     # one encoding: no markers
+    got = {o: (x, c) for o, x, c in zip(bars["y"], arr(bars["x"]), bars["marker"]["color"])}
+    assert set(got) == set(want), (sorted(got), sorted(want))
+    for other, (pts, direct) in want.items():
+        assert np.isclose(got[other][0], pts, atol=1e-6), (other, got[other][0], pts)
+        assert got[other][1] == ("#00871D" if direct >= 0.02 else "#871400" if direct <= -0.02 else "#8d93a3")
+    assert list(arr(bars["x"])) == sorted(arr(bars["x"]).tolist(), reverse=True)   # the biggest on top
+    lo, hi = f["layout"]["xaxis"]["range"]
+    assert lo == 0 and hi >= max(p for p, _ in want.values())
+
+    # the cards: the same direct links the bars are coloured by, the plain link alongside
+    cards = {label: (value, note) for label, value, note in ce_cards()}
+    rival = min(want.items(), key=lambda kv: kv[1][1])
+    ally = max(want.items(), key=lambda kv: kv[1][1])
+    assert cards["Strongest rival"][0] == f"{rival[1][1]:+.2f}", cards["Strongest rival"]      # −0.50: a rival
+    assert short(rival[0]) in cards["Strongest rival"][1] and "plain link" in cards["Strongest rival"][1]
+    assert cards["Strongest ally"][0] == f"{ally[1][1]:+.2f}", cards["Strongest ally"]
+    top = max(want.items(), key=lambda kv: kv[1][0])
+    assert cards["Accounts for most"] == (
+        f"{top[1][0]:.1f} pts",
+        f"of {short(top[0])}\u2019s moves, {short(cand)} alone \u00b7 " + ("ally" if top[1][1] >= 0.02 else "rival")), \
+        cards["Accounts for most"]
+    assert f"the other {len(gop) - 1} explain" in page_html()
+    assert re.search(r"\.ce-strip \.acard \.ar \{ white-space: normal; \}", page_html())   # captions wrap, not spill
     file_name, csv = ce_download()
     assert file_name == "CE-ONE_R_6m.csv", file_name
-    assert set(csv_columns(csv)) == {"other", "rho", "lo", "hi", "n", "partial"}
+    assert set(csv_columns(csv)) == {"other", "share", "direct", "plain", "lo", "hi", "n"}
 
-    ce_rerun("CE-ONE", cand=("cand_ce_R", "Ron DeSantis"))
+    # the same pair read from the other side is the other candidate's effect on this one
+    ce_rerun("CE-ONE", cand=("cand_ce_R", top[0]))
     bars = next(t for t in ce_figures()[0]["data"] if t["type"] == "bar" and t.get("orientation") == "h")
-    assert "J.D. Vance" in bars["y"] and "Ron DeSantis" not in bars["y"]
+    assert cand in bars["y"] and top[0] not in bars["y"]
+    back = effects_of(dep, "6m", "R", top[0])[cand]
+    assert np.isclose(dict(zip(bars["y"], arr(bars["x"])))[cand], back[0], atol=1e-6)
     ce_rerun("CE-ONE", group="G", window="All")
     assert _at.get_by_key("cand_ce_G").value == CE_STATS["groups"]["G"]["candidates"][0]
     assert ce_download()[0] == "CE-ONE_G_All.csv"
+
+    # a link inside ±0.02 has no direction: its bar is grey and it is nobody's strongest rival
+    cross = effects_of(dep, "6m", "X", CE_STATS["groups"]["X"]["a"][0])
+    weak = [o for o, (_, d) in cross.items() if abs(d) < 0.02]
+    assert weak, "no link inside ±0.02 in the data today: pick another group for this check"
+    ce_rerun("CE-ONE", group="X", window="6m")
+    f = ce_figures()[0]
+    bars = next(t for t in f["data"] if t["type"] == "bar" and t.get("orientation") == "h")
+    got = dict(zip(bars["y"], bars["marker"]["color"]))
+    assert all(got[o] == "#8d93a3" for o in weak)
+    rivals = [d for _, d in cross.values() if d <= -0.02]
+    cards = {label: (value, note) for label, value, note in ce_cards()}
+    assert cards["Strongest rival"][0] == (f"{min(rivals):+.2f}" if rivals else "none"), cards["Strongest rival"]
 
 
 if __name__ == "__main__":

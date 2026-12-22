@@ -491,20 +491,6 @@
       "thin": true
     },
     {
-      "candidate": "Michelle Obama",
-      "party": "Dem",
-      "p_nom": 0.007353,
-      "p_pres": 0.004,
-      "q": null,
-      "bits_nom": 7.087379,
-      "bits_gn": null,
-      "bits_pres": 7.965784,
-      "carried_nom": 0.052116,
-      "carried_pres": 0.031863,
-      "change": -0.001,
-      "thin": true
-    },
-    {
       "candidate": "Donald J. Trump Jr.",
       "party": "Rep",
       "p_nom": 0.007655,
@@ -516,6 +502,20 @@
       "carried_nom": 0.053811,
       "carried_pres": 0.031863,
       "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Michelle Obama",
+      "party": "Dem",
+      "p_nom": 0.007353,
+      "p_pres": 0.004,
+      "q": null,
+      "bits_nom": 7.087379,
+      "bits_gn": null,
+      "bits_pres": 7.965784,
+      "carried_nom": 0.052116,
+      "carried_pres": 0.031863,
+      "change": -0.001,
       "thin": true
     },
     {
@@ -533,20 +533,6 @@
       "thin": true
     },
     {
-      "candidate": "Jamie Dimon",
-      "party": "Dem",
-      "p_nom": 0.000886,
-      "p_pres": 0.001,
-      "q": null,
-      "bits_nom": 10.139748,
-      "bits_gn": null,
-      "bits_pres": 9.965784,
-      "carried_nom": 0.008988,
-      "carried_pres": 0.009966,
-      "change": 0.0,
-      "thin": true
-    },
-    {
       "candidate": "Vivek Ramaswamy",
       "party": "Rep",
       "p_nom": 0.000939,
@@ -556,6 +542,20 @@
       "bits_gn": null,
       "bits_pres": 9.965784,
       "carried_nom": 0.009442,
+      "carried_pres": 0.009966,
+      "change": 0.0,
+      "thin": true
+    },
+    {
+      "candidate": "Jamie Dimon",
+      "party": "Dem",
+      "p_nom": 0.000886,
+      "p_pres": 0.001,
+      "q": null,
+      "bits_nom": 10.139748,
+      "bits_gn": null,
+      "bits_pres": 9.965784,
+      "carried_nom": 0.008988,
       "carried_pres": 0.009966,
       "change": 0.0,
       "thin": true

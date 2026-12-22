@@ -451,6 +451,10 @@ def candidate_sanity() -> list[str]:
     r = rho[[c for c in rho.columns if not c.endswith("|n")]].astype("float32")
     if len(r) and (r.abs() > 1.0 + 1e-6).to_numpy().any():
         problems.append("pair rho outside [−1, 1]")
+    for col in ("a_on_b", "b_on_a"):                # a candidate's unique share of another's moves
+        v = dep[col].dropna()
+        if len(v) and not v.between(0.0, 1.0 + 1e-9).all():
+            problems.append(f"dep {col} outside [0, 1]")
     for col in ("rho", "lo", "hi", "rho_partial"):
         v = dep[col].dropna()
         if len(v) and not v.between(-1.0 - 1e-6, 1.0 + 1e-6).all():
