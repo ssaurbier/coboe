@@ -169,7 +169,8 @@ candidate, the top edge being the race's entropy; on a log scale, one line
 per candidate), **CE-DEP** (who moves with whom: a pair grid among the eight
 most liquid candidates per race and the leading six Democrats against the six
 leading Republicans, plain or direct link on one red–white–green scale whose
-figure is bold when the link can be told from zero and grey when it cannot,
+figure is bold when the link can be told from zero and regular when it
+cannot, all in one solid colour,
 with each pair's history) and **CE-ONE** (candidate effects on other
 candidates: how much of each other candidate's daily moves the chosen one
 alone accounts for, and their strongest rival and ally by the direct link).

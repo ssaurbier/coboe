@@ -18,6 +18,7 @@ import base64
 import html as html_lib
 import itertools
 import json
+import os
 import pathlib
 import re
 import sys
@@ -422,13 +423,14 @@ def test_candidate_dep() -> None:
             want = plain.get((a, b), plain.get((b, a)))
             filled = i > j and want is not None                # the lower triangle, and only with an estimate
             assert np.isclose(z[i, j], want) if filled else np.isnan(z[i, j]), (a, b, z[i, j], want)
-    # the figure says what the fill cannot: bold where the 90% interval leaves zero out, grey inside it
+    # the figure says what the fill cannot: bold where the 90% interval leaves zero out, regular inside
+    # it — and in one solid colour throughout (weight carries the confidence, never legibility)
     figures, inks = heat["data"][1]["text"], heat["data"][1]["textfont"]["color"]
     d_dep = dep[(dep["window"] == "6m") & (dep["group"] == "D")]
     sure = d_dep[(d_dep["lo"] > 0) | (d_dep["hi"] < 0)]
     assert sum(t.startswith("<b>") for t in figures) == len(sure)
-    grey = [c for t, c in zip(figures, inks) if t and not t.startswith("<b>")]
-    assert len(grey) == len(d_dep) - len(sure) and set(grey) == {"#9aa3b2"}
+    assert set(inks) == {"#172142"}                           # one solid colour in every cell
+    assert sum(bool(t) and not t.startswith("<b>") for t in figures) == len(d_dep) - len(sure)
     assert "plain link ρ̂ %{customdata[2]" in grid["hovertemplate"]      # the displayed link leads the tooltip
     # the strongest pair of the window (rival or ally) is the one the tab opens on
     st = CE_STATS["strongest"]["D"]
@@ -531,6 +533,45 @@ def test_candidate_one() -> None:
     rivals = [d for _, d in cross.values() if d <= -0.02]
     cards = {label: (value, note) for label, value, note in ce_cards()}
     assert cards["Strongest rival"][0] == (f"{min(rivals):+.2f}" if rivals else "none"), cards["Strongest rival"]
+
+
+def test_data_cache_follows_files() -> None:
+    """The loaders are cached per version of their files. After a push,
+    Streamlit Cloud re-runs the app in the same process, and the new code must
+    not be handed the tables cached from the old one — CE-ONE crashed on a
+    pair table cached without its new columns."""
+    dep_path = ROOT / "candidate" / "data" / "db_candidate_dep.parquet"
+    before = dep_path.stat()
+    ce_rerun("CE-ONE", window="6m", group="R")
+    n_bars = len(effects_of(pd.read_parquet(dep_path), "6m", "R", CE_STATS["groups"]["R"]["candidates"][0]))
+    bars = lambda: ce_figures()[0]["data"][0]["y"]                 # noqa: E731
+    read_paths = lambda read: [pathlib.Path(c.args[0]) for c in read.call_args_list]   # noqa: E731
+    try:
+        with mock.patch.object(pd, "read_parquet", wraps=pd.read_parquet) as read:
+            rerun()                                           # an unchanged file is not read again
+            assert dep_path not in read_paths(read)
+            os.utime(dep_path, ns=(before.st_atime_ns, before.st_mtime_ns + 1_000_000_000))   # the clock a pull moves
+            rerun()                                           # a changed one is
+            assert dep_path in read_paths(read)
+        assert len(bars()) == n_bars                            # and CE-ONE draws from it
+
+        # a pair table older than the view is a note, not a traceback
+        real = pd.read_parquet
+
+        def without_the_columns(path, *args, **kwargs):
+            frame = real(path, *args, **kwargs)
+            return frame.drop(columns=["a_on_b", "b_on_a"]) if pathlib.Path(path) == dep_path else frame
+
+        os.utime(dep_path, ns=(before.st_atime_ns, before.st_mtime_ns + 2_000_000_000))
+        with mock.patch.object(pd, "read_parquet", side_effect=without_the_columns):
+            rerun()
+            assert any("needs the candidate tables rebuilt" in i.value for i in _at.info)
+            assert not any(t["type"] == "bar" and t.get("orientation") == "h"    # and no CE-ONE chart
+                           for el in _at.get("plotly_chart") for t in json.loads(el.proto.spec)["data"])
+    finally:
+        os.utime(dep_path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    rerun()
+    assert len(bars()) == n_bars
 
 
 if __name__ == "__main__":

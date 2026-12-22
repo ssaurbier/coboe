@@ -171,8 +171,10 @@ own way and a cell's fill came out a different colour from the one its figure
 was set against), with a colour bar. Not the parties' blue and crimson: in the
 Dem × GOP grid those read as party. What the data cannot pin down is said by
 the figure, never by the fill: **bold** where the 90% interval leaves zero
-out, **grey** where it cannot (a direct link: $|\hat\rho|\ge 2/\sqrt n$).
-The figures are a text layer, because a heatmap's own text takes one colour.
+out, **regular** where it cannot (a direct link: $|\hat\rho|\ge 2/\sqrt n$).
+The figures are a text layer in one solid colour — weight, not legibility, carries
+the confidence. (They first shipped grey for "cannot"; the owner found grey hard
+to read.)
 Cells without an estimate are blank; across parties the axes are titled
 *Democrats* and *Republicans*. Hover leads with the displayed link, then the
 other one, the interval of the plain link and n. Right, one pair's expanding
@@ -231,7 +233,8 @@ Keys: `zoom_ce`, `scale_ce`, `variant_ce`, `reading_ce`, `ce_cands`,
    ever above zero, every point of it above zero.
 4. CE-DEP: one heatmap; a lower triangle within a race and a full 6 × 6 grid
    across parties; every fill inside $[-1,1]$ and equal to the pair's link;
-   bold and grey figures in the counts the intervals imply; the pair chart
+   bold and regular figures in the counts the intervals imply, all in one
+   colour; the pair chart
    opens on the strongest pair; only estimable windows are offered.
 5. CE-ONE: titled *candidate effects on other candidates*; one bar per other
    candidate with an estimate, each equal to $100\,U_{ij}$ read from the
