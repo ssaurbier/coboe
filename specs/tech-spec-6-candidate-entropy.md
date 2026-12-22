@@ -1,6 +1,6 @@
 # Tech Spec 6 — The Candidate Entropy Tab
 
-Fulfills PRD **F7**. Related: [PRD](../PRD.md) · [decision tree](decision-tree.md) (D20).
+Fulfills PRD **F7**. Related: [PRD](../PRD.md) · [decision tree](decision-tree.md) (D20, D21).
 
 ## 1. Goal
 
@@ -37,6 +37,13 @@ No new data: everything is built from the three committed daily panels.
   direction. Raw and partial links differ in exactly the cases the owner
   asked about: Ossoff × Buttigieg have a plain ρ̂ of 0.00 and a partial of
   +0.24 — a one-against-many relation a pairwise table hides.
+- **A link has no direction; an effect does.** A correlation is the same read
+  from either side, so it cannot say what a candidate *does to* another's
+  moves. That question is answered by the **unique share** — the share of
+  the other's moves the group explains with this candidate in it, less the
+  share without them (the squared semipartial correlation). It differs in the
+  two directions, and because the others are held fixed it can exceed the
+  plain ρ²: it is not "a part of" the plain shared variance.
 - **Matchup probabilities** (P(A beats B)) need a joint model the markets do
   not price. Deferred.
 
@@ -64,14 +71,23 @@ $\Delta z_{i,t}$, $z=\Phi^{-1}(\hat p)$ clipped at 0.01 (as VRS):
 | raw $\hat\rho_{ij}$ | Pearson correlation of $\Delta z_i,\Delta z_j$ over the window | do these two move together? |
 | partial $\hat\rho_{ij\cdot S}$ | $-\omega_{ij}/\sqrt{\omega_{ii}\omega_{jj}}$, $\Omega=C^{-1}$ | is it them, or a third candidate both track? |
 | $R^2_i$ | $1-1/(C^{-1})_{ii}$ | how much of $i$'s moves do all the others explain? |
+| unique share $U_{ij}$ | $R^2_j-R^2_{j\setminus i}$ | what does $i$ alone account for of $j$'s moves? |
+
+$U_{ij}$ is the squared semipartial correlation. It is asymmetric ($U_{ij}\ne
+U_{ji}$: each is measured from the other's baseline) and is not bounded by the
+plain $\hat\rho_{ij}^2$. By the precision matrix $\Omega=C^{-1}$, $U_{ij}=
+\frac{1}{\omega_{jj}-\omega_{ij}^2/\omega_{ii}}-\frac{1}{\omega_{jj}}$; the
+build computes it both ways and fails if they disagree.
 
 - **Groups:** the 8 most liquid candidates of each race (28 pairs, lower
   triangle) and the leading 6 Democrats × 6 Republicans (36 pairs, full grid).
 - **Windows:** 6 months (default), 1 year, all. A 3-month window is shorter
   than the 120 paired days a link needs, so it is not offered.
 - **Intervals:** seeded circular block bootstrap, 1,000 resamples, 10-day
-  blocks, 90%. A link is published after 120 paired days; a candidate whose
-  price never moves in the window sits out the partials.
+  blocks, 90%. A link is published after 120 paired days and is **told from
+  zero** when its interval excludes 0 (a direct link has no interval of its
+  own: $|\hat\rho|\ge 2/\sqrt n$); a candidate whose price never moves in the
+  window sits out the partials.
 - **Through time:** the expanding ρ̂ from the 120th paired day, with its count,
   and the trailing 180-day ρ̂.
 
@@ -90,14 +106,15 @@ and X28/VRS. Outputs under `candidate/data/` (committed, ≈1.4 MB):
 | `db_candidate_daily.parquet` | long, one row per candidate-day: odds, the three bit readings, suspense carried |
 | `db_candidate_share.parquet` | wide, suspense carried per `race\|candidate` (top 8 itemised + rest + unlisted) |
 | `db_candidate_rho.parquet` | wide, per pair: expanding ρ̂, trailing-180 ρ̂, n (zstd, no dictionaries: 1.39 → 0.88 MB) |
-| `db_candidate_dep.parquet` | long, per window × pair: n, ρ̂, 90% interval, partial ρ̂ |
+| `db_candidate_dep.parquet` | long, per window × pair: n, ρ̂, 90% interval, partial ρ̂, and `a_on_b` / `b_on_a`, each candidate's unique share of the other's moves |
 | `db_candidate_one.parquet` | long, per window × candidate: R², n |
 | `db_candidate_stats.json` | the snapshot: races, groups, strongest pairs, the board |
 
 `pipeline.selfcheck` verifies: the bit identity wherever $q$ is published; $q$
 only above the floor and inside $[0,1]$; the share sums equal `entropy_bits`;
-ρ̂ inside $[-1,1]$ and inside its interval; R² inside $[0,1]$; the snapshot
-matches the frames; two builds are identical; nothing is stale or untracked.
+ρ̂ inside $[-1,1]$ and inside its interval; R² and every unique share inside
+$[0,1]$; the snapshot matches the frames; two builds are identical; nothing is
+stale or untracked.
 
 ## 5. Layout
 
@@ -114,8 +131,9 @@ matches the frames; two builds are identical; nothing is stale or untracked.
 ```
 
 The top pills row is drawn above the view dropdown it depends on (zoom and
-scale for the time charts, the estimation window for the dependence views), so
-it reads the dropdown's value from the previous run.
+Linear | Log for both time charts, CE-PATH and CE-SHARE; the estimation window
+for the dependence views), so it reads the dropdown's value from the previous
+run.
 
 ### CE-PATH — a candidate's bits over time
 
@@ -129,7 +147,9 @@ it reads the dropdown's value from the previous run.
 - **Value tags** at the end of each line up to six; beyond that the legend
   (colour chips) and the hover carry the names. Laid out by the shared
   no-overlap relaxation (`_spread_tags`).
-- **Volume:** the three races pooled. **Log scale:** `_log_axis`, as elsewhere.
+- **Volume:** the three races pooled. **Linear | Log:** the Zoom row's scale
+  pills, as on the Volatility Indices tab (`_log_axis`); most visible on the
+  odds readings, where a long shot's line leaves the floor.
 
 ### CE-SHARE — the race's suspense, split by candidate
 
@@ -137,27 +157,50 @@ One race at a time (pills). Stacked areas of suspense carried: the eight most
 liquid itemised at the bottom (leader first), *everyone else on the board*,
 *unlisted* on top; a navy line marks the top edge, the race's entropy, with
 its value as a tag. The wordmark sits inside the grey cap. This race's volume
-bars. A note gives the three totals at the last date.
+bars. A note gives the three totals at the last date. **Linear | Log:** areas
+are addition, which a log axis cannot stack, so on **Log** the same bands
+become one line per candidate, breaking wherever a band is zero; a band never
+above zero is left out and its legend chip faded, with a note saying why.
 
 ### CE-DEP — who moves with whom
 
-Two charts. Left, the pair grid: crimson (−1) ↔ white (0) ↔ blue (+1), the
-value in each cell, a colour bar. Cells whose 90% interval spans zero are
-washed out (partials: $|\hat\rho|<2/\sqrt n$); cells without an estimate are
-blank. Hover: the interval, n, and the partial link. Right, one pair's
-expanding ρ̂ with its Fisher band (90%, $n-3$), the trailing-180 estimate
-dashed, the line at zero — opening on the strongest pair of the window. The
-**Estimate** pills swap raw and partial links; the pair dropdown is keyed per
-group (a Streamlit selectbox keeps its *index* when its options change, which
-would land a new group on an arbitrary pair).
+Two charts. Left, the pair grid — one heatmap: each cell's fill is the link's
+value on one scale, the page's red (−1) ↔ white (0) ↔ the page's green (+1),
+mixed in-app as 41 stops (left to Plotly, a three-stop scale is blended its
+own way and a cell's fill came out a different colour from the one its figure
+was set against), with a colour bar. Not the parties' blue and crimson: in the
+Dem × GOP grid those read as party. What the data cannot pin down is said by
+the figure, never by the fill: **bold** where the 90% interval leaves zero
+out, **grey** where it cannot (a direct link: $|\hat\rho|\ge 2/\sqrt n$).
+The figures are a text layer, because a heatmap's own text takes one colour.
+Cells without an estimate are blank; across parties the axes are titled
+*Democrats* and *Republicans*. Hover leads with the displayed link, then the
+other one, the interval of the plain link and n. Right, one pair's expanding
+ρ̂ with its Fisher band (90%, $n-3$), the trailing-180 estimate dashed, the
+line at zero — opening on the strongest pair of the window. The **Link**
+pills swap plain and direct links; the pair dropdown is keyed per group (a
+Streamlit selectbox keeps its *index* when its options change, which would
+land a new group on an arbitrary pair).
 
-### CE-ONE — what moves a candidate
+### CE-ONE — candidate effects on other candidates
 
 One candidate (dropdown, keyed per group) against the rest of the group. Four
-cards — **Share of moves explained** (R²), **Group average**, **Strongest
-rival** and **Strongest ally** (the most negative and most positive raw link,
-an ally only from +0.02) — then a bar per other candidate with an estimate:
-the partial link, the raw link as a diamond, sorted.
+cards — **Accounts for most** (the other candidate whose moves this one
+accounts for most, in points, and whether the link makes them a rival or an
+ally), **Average** (points, per other candidate), **Strongest rival** and
+**Strongest ally** (the most negative and most positive *direct* link; a rival
+only from −0.02, an ally only from +0.02 — inside, a link has no direction
+worth naming), each with its plain link in the caption. Then one bar per
+other candidate with an estimate: $100\,U_{ij}$, the share of *their* daily
+moves this candidate alone accounts for, in points, the biggest on top — green
+where the direct link is +0.02 or better (they rise and fall together), red
+where it is −0.02 or worse, grey inside ±0.02 or with no direct estimate. The subtitle gives the
+other way round: how much of *this* candidate's own moves the rest of the
+group explain at once (R²). Hover: both links, the plain link's interval, n.
+
+The title is the chart's: the view was first called *what moves a candidate*
+while its bars were correlations, which are the same read from either side
+— so they could not say which candidate was moving which.
 
 ### The board
 
@@ -170,8 +213,8 @@ general-if-nominated (grey and unsplit when thin), suspense carried, and the
 ## 6. State
 
 Keys: `zoom_ce`, `scale_ce`, `variant_ce`, `reading_ce`, `ce_cands`,
-`race_ce`, `window_ce`, `group_ce`, `est_ce`, `pair_ce_<group>`,
-`cand_ce_<group>`, `dl_ce`. Downloads: `CE-PATH_<zoom>.csv`,
+`race_ce`, `window_ce`, `group_ce`, `est_ce` (the **Link** pills),
+`pair_ce_<group>`, `cand_ce_<group>`, `dl_ce`. Downloads: `CE-PATH_<zoom>.csv`,
 `CE-SHARE_<race>_<zoom>.csv`, `CE-DEP_<group>_<window>.csv`,
 `CE-ONE_<group>_<window>.csv`.
 
@@ -184,12 +227,17 @@ Keys: `zoom_ce`, `scale_ce`, `variant_ce`, `reading_ce`, `ce_cands`,
    reading plots the same candidates on its own scale; the CSV carries a
    column per candidate.
 3. CE-SHARE: ten stacked bands per race whose sum is the top edge, equal to
-   the race's entropy.
-4. CE-DEP: a lower triangle within a race and a full 6 × 6 grid across
-   parties; every cell inside $[-1,1]$; the pair chart opens on the strongest
-   pair; only estimable windows are offered.
-5. CE-ONE: one bar per other candidate with an estimate, each equal to the
-   partial link; the cards and the board are on the page.
+   the race's entropy; on **Log** no stacked trace, one line per band that is
+   ever above zero, every point of it above zero.
+4. CE-DEP: one heatmap; a lower triangle within a race and a full 6 × 6 grid
+   across parties; every fill inside $[-1,1]$ and equal to the pair's link;
+   bold and grey figures in the counts the intervals imply; the pair chart
+   opens on the strongest pair; only estimable windows are offered.
+5. CE-ONE: titled *candidate effects on other candidates*; one bar per other
+   candidate with an estimate, each equal to $100\,U_{ij}$ read from the
+   pair's own side of the table, the biggest on top, coloured by the direct
+   link (green from +0.02, red from −0.02, grey between); the cards on those
+   same links; no marker on the bars; the captions' CSS lets them wrap.
 6. Works identically on Streamlit Community Cloud (repo-relative paths only);
    `pipeline.selfcheck` and `tests/test_dashboard.py` stay green.
 

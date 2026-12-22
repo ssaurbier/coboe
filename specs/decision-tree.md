@@ -274,7 +274,8 @@ build-out
 ├─ D12 page: tabs + family strip [user] ──❌ stacked ──❌ selector-chips
 │      ├─ D16 G28VIX: whole-field uncertainty ──🔶 per-party sub-indices (roadmap)
 │      ├─ D19 one chart for the three indices, legend switches [user] ──❌ a tab per market ──❌ Plotly-native legend
-│      └─ D20 Candidate Entropy tab: bits + co-movement, four views [user] ──❌ Bernoulli h(p) bits ──🔶 matchups, lead-lag
+│      ├─ D20 Candidate Entropy tab: bits + co-movement, four views [user] ──❌ Bernoulli h(p) bits ──🔶 matchups, lead-lag
+│      └─ D21 CE polish: colour = value, figure = confidence; CE-ONE gets a direction [user] ──❌ washed-out cells ──❌ party colours on the grid
 │
 └─ D14 requirements pinned · D15 legacy kept as reference · D17 NY day boundaries
 
@@ -373,7 +374,8 @@ many. Research and a plan first; the owner approved the plan with one change
   race and the 6 × 6 leading Dem × GOP grid. Windows 6m / 1y / All — a 3-month
   window is shorter than the 120 paired days a ρ̂ needs.
 - ✅ **Intervals and a noise floor on display.** A block-bootstrap 90%
-  interval on every ρ̂; heatmap cells whose interval spans zero are washed out.
+  interval on every ρ̂; heatmap cells whose interval spans zero are washed out
+  — **changed in D21**: the fill stays the value and the figure says it.
 - ✅ **Built from the committed panels, no new pulls** (`pipeline/candidate.py`):
   ≈1.4 MB of compact outputs under `candidate/data/`, rebuilt by the daily
   cron and checked by `pipeline.selfcheck` (bit identity, shares summing to the
@@ -392,3 +394,39 @@ many. Research and a plan first; the owner approved the plan with one change
 
 **User decision** (2026-12-22): build the tab as planned; cap CE-PATH at 16
 candidates.
+
+## D21 — Candidate Entropy, first polish: one meaning per channel, and a direction
+
+**Context** (2026-12-22, the owner's first look): the grid's colours looked
+"off or somehow inconsistent, especially across parties"; CE-ONE's title read
+opposite to its chart; its rival and ally cards disagreed with its bars and
+the diamonds sat far from them; card captions ran over their boxes; CE-SHARE
+had no Linear | Log.
+
+- ✅ **A colour is a value; a figure is a confidence.** The grid drew two
+  layers — a saturated fill, and a paler one for cells that could not be told
+  from zero, with no grid gaps and a palette that did not track the value
+  (+0.55 came out nearly white, +0.16 solid blue). Now one heatmap, fill =
+  ρ̂ on a 41-stop scale mixed in-app, and a text layer: bold where the 90%
+  interval leaves zero out, grey where it cannot.
+- ✅ **The page's red and green, not the parties' blue and crimson.** In the
+  Dem × GOP grid the parties' code reads as party.
+- ✅ **CE-ONE has a direction.** Its bars were correlations — symmetric, the
+  same read from either side — under a title that claimed *what moves a
+  candidate*. Renamed **candidate effects on other candidates**; each bar is
+  the unique share $U_{ij}$ (the squared semipartial correlation) in points.
+- ✅ **Cards and bars on one link.** The rival and ally cards were on the raw
+  link, the bars on the partial one — which is why "Strongest rival −0.16" sat
+  above a +0.12 bar. Both now on the direct link; the plain link is in the
+  captions and the hover, and the diamonds are gone (two encodings on one bar,
+  neither explained).
+- ✅ **Linear | Log on both time charts.** CE-PATH already had it in the Zoom
+  row; CE-SHARE's stack becomes one line per candidate on a log axis.
+- ✅ **Card captions wrap** instead of running over the box.
+- ❌ Washed-out cells for "cannot be told from zero" — a pale colour means
+  "small" everywhere else on the page.
+- ❌ The parties' colours on the grid — ambiguous across parties.
+- ❌ A diamond per bar for the plain link — a second encoding, far from the
+  bar it was meant to qualify.
+
+**User decision** (2026-12-22): the five edits above, as asked.

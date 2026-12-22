@@ -73,7 +73,7 @@ with an explicit unlisted residual `1 − Σ pᵢ` when `Σ pᵢ < 1`):
 | `*-T30` / `*-T7` | `EWMA_k(4·JSD_bits) / (H_bits / (T − t))` | Information Tempo (× steady-state martingale pace to resolution) |
 | `X28` (Cross-Market) | `H(Winner) = H(Bloc) + H(Cand \| Bloc)` & `D_KL(p̂_{G\|Party} \|\| p̂_Primary)` | Party-vs-Primary decomposition & per-party Electability Divergence |
 | `VRS` (Standoff) | `P(A∩B) = Φ₂(Φ⁻¹(P_V), Φ⁻¹(P_R); ρ̂)`, `ρ̂` = tetrachoric correlation of the two contracts' daily probit innovations | The 2×2 joint of two non-exclusive "will run" decisions; Fréchet bounds, block-bootstrap 90% intervals, field-level and ten-estimator robustness |
-| `CE` (Candidate Entropy) | `PRES = NOM + GEN\|NOM` in bits (`−log₂ P(pres) = −log₂ P(nom) − log₂ P(pres\|nom)`), suspense carried `p̂ᵢ · bitsᵢ` (sums to `H`), raw / partial `ρ̂` and `R²` of daily probit innovations | Per-candidate information budget, each candidate's share of a race's entropy, and the co-movement of candidates' odds |
+| `CE` (Candidate Entropy) | `PRES = NOM + GEN\|NOM` in bits (`−log₂ P(pres) = −log₂ P(nom) − log₂ P(pres\|nom)`), suspense carried `p̂ᵢ · bitsᵢ` (sums to `H`), raw / partial `ρ̂`, `R²` and unique shares `Uᵢⱼ` (what one candidate alone accounts for of another's moves) of daily probit innovations | Per-candidate information budget, each candidate's share of a race's entropy, and the co-movement of candidates' odds |
 | `entropy_bits` | `H(p̂) / ln 2` (with effective field `¹D = 2^H`, contenders `²D`) | Raw Shannon entropy in bits — KL martingale information budget |
 | `n_priced` | count of candidates with `p > 0` | Breadth of the active listed field |
 
@@ -164,12 +164,16 @@ A tab between Cross-Market and Standoff, "Candidate Entropy", that does what
 X28 does per party for each candidate. Four views: **CE-PATH** (a candidate's
 bits over time — presidency, nomination, general-given-nomination, suspense
 carried, or the odds themselves — for up to 16 candidates at once, default
-the top six), **CE-SHARE** (a race's suspense stacked by candidate; the top
-edge is the race's entropy), **CE-DEP** (a pair grid of dependence among the
-eight most liquid candidates per race and the leading six Democrats against
-the six leading Republicans, raw or partial, with block-bootstrap 90%
-intervals and each pair's history) and **CE-ONE** (what moves a candidate:
-one-vs-field R² and each other candidate's partial link). The tab's header
+the top six; Linear or Log), **CE-SHARE** (a race's suspense stacked by
+candidate, the top edge being the race's entropy; on a log scale, one line
+per candidate), **CE-DEP** (who moves with whom: a pair grid among the eight
+most liquid candidates per race and the leading six Democrats against the six
+leading Republicans, plain or direct link on one red–white–green scale whose
+figure is bold when the link can be told from zero and grey when it cannot,
+with each pair's history) and **CE-ONE** (candidate effects on other
+candidates: how much of each other candidate's daily moves the chosen one
+alone accounts for, and their strongest rival and ally by the direct link).
+The tab's header
 shows each race's entropy in bits with its daily change, its readout the
 effective number of candidates, the leaders' share and the total correlation,
 and its board every candidate's odds and bits. Pipeline: `pipeline/candidate.py`,
@@ -190,7 +194,8 @@ tracking. *(Added 2026-12-22, decision D20.)*
    GitHub Actions workflow lands a fresh-data commit when manually dispatched.
 4. The public URL loads for a logged-out visitor; all five tabs render and
    interact correctly (zoom / reading / scale / legend toggles / download /
-   the Candidate Entropy tab's four views);
+   the Candidate Entropy tab's four views, its Linear | Log on both time
+   charts);
    charts show volume bars, rangesliders, and current annotations.
 5. Repo stays small (committed data < ~10 MB); no secrets or credentials in the
    repo; raw 600 MB trade CSVs excluded from git.
