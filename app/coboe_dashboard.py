@@ -212,20 +212,25 @@ div[data-testid="stElementContainer"]:has([data-testid="stMarkdownContainer"] > 
 .h2-name .tkr { color: #8d93a3; font-size: 18px; margin-left: 8px; }
 
 /* ── family strip (all three indices at a glance) ────────────────────── */
+/* three equal cards on one row at the page width. Each card is two lines —
+   name · last · change, then the race — because on a single unwrappable line
+   a card needs ~420px, so the third one dropped to a second row. Narrower
+   viewports wrap whole cards instead of breaking a card open. */
 .fam-strip {
     display: flex; flex-wrap: wrap; gap: 10px;
     margin: 0 0 22px;
 }
 .fcard {
-    flex: 1 1 220px; display: flex; align-items: baseline; gap: 10px;
+    flex: 1 1 300px; min-width: 0;
+    display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px;
     padding: 10px 14px; border-radius: 4px; box-sizing: border-box;
     background: #F5F6F8; border: 1px solid GRID_X;
 }
-.fcard .fn { font: 600 14px Inter, sans-serif; color: NAVYTEXT_X; }
+.fcard .fn { font: 600 14px Inter, sans-serif; color: NAVYTEXT_X; white-space: nowrap; }
 .fcard .fv { font: 600 24px/1 Inter, sans-serif; white-space: nowrap; }
 .fcard .fc { font: 600 13px Inter, sans-serif; white-space: nowrap; }
 .fcard .fd { font: 400 11px 'Open Sans', sans-serif; color: #8d93a3;
-             margin-left: auto; white-space: nowrap; }
+             flex: 0 0 100%; white-space: nowrap; }
 .fcard-up   .fv, .fcard-up .fc   { color: GREEN_X; }
 .fcard-down .fv, .fcard-down .fc { color: REDTEXT_X; }
 
@@ -576,8 +581,8 @@ def fam_strip() -> None:
         if data is None:
             cards.append(
                 f'<div class="fcard"><span class="fn">{m.index_name}</span>'
-                f'<span class="fd">{RACE_BLURB[key]}</span>'
-                f'<span class="fc" style="color:#8d93a3">bootstrap pending</span></div>')
+                f'<span class="fc" style="color:#8d93a3">bootstrap pending</span>'
+                f'<span class="fd">{RACE_BLURB[key]}</span></div>')
             continue
         _, _, _, _, S = data
         up = "fcard-up" if S["change"] >= 0 else "fcard-down"

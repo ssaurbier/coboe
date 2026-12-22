@@ -1,0 +1,23 @@
+name: test-app
+on:
+  pull_request:                  # every proposed change
+  push:
+    branches: [main]             # merges, and the daily-update bot's data commits
+  workflow_dispatch:             # manual trigger anytime
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - name: headless dashboard check
+        run: python -m tests.test_dashboard

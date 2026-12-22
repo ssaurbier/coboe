@@ -7,6 +7,10 @@ textColor = "#3D4251"
 
 [server]
 headless = true
+# rerun the page whenever a source file changes on disk. The skin hides
+# Streamlit's toolbar, including its "Source file changed — Rerun" prompt, so
+# without this a local edit only shows up after a manual browser reload.
+runOnSave = true
 
 [browser]
 gatherUsageStats = false
