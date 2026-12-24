@@ -4,172 +4,172 @@
   "rule": "If {candidate} announces a presidential campaign to contest the presidential nomination of the Republican party for the 2028 U.S. presidential election after Issuance and before Jan 1, 2028 (ET), then the market resolves to Yes.",
   "close_time": "2028-01-01T15:00:00Z",
   "resolution_date": "2028-01-01",
-  "days_to_deadline": 375,
-  "last_date": "2026-12-22",
-  "prev_date": "2026-12-21",
+  "days_to_deadline": 374,
+  "last_date": "2026-12-23",
+  "prev_date": "2026-12-22",
   "first_date": "2025-06-11",
   "has_live_intraday": true,
-  "live_date": "2026-12-23",
-  "last_tick": "2026-12-23 13:27:02.926293-05:00",
-  "n_days": 560,
-  "n_joint_days": 559,
-  "n_both_traded": 211,
+  "live_date": "2026-12-24",
+  "last_tick": "2026-12-24 12:57:23.146982-05:00",
+  "n_days": 561,
+  "n_joint_days": 560,
+  "n_both_traded": 212,
   "conf": 0.9,
   "a": {
     "ticker": "KX2028RRUN-28-JVAN",
     "name": "J.D. Vance",
-    "p": 0.8,
-    "close": 0.7823,
-    "prev": 0.775,
-    "change": 0.0177,
-    "bid": 0.795,
-    "ask": 0.805,
-    "n_traded_days": 260,
-    "n_trades": 1924,
+    "p": 0.79,
+    "close": 0.79,
+    "prev": 0.7823,
+    "change": -0.0,
+    "bid": 0.785,
+    "ask": 0.795,
+    "n_traded_days": 261,
+    "n_trades": 1966,
     "w52_high": 0.89,
     "w52_low": 0.7
   },
   "b": {
     "ticker": "KX2028RRUN-28-MRUB",
     "name": "Marco Rubio",
-    "p": 0.56,
-    "close": 0.5523,
-    "prev": 0.54,
-    "change": 0.0077,
-    "bid": 0.54,
-    "ask": 0.58,
-    "n_traded_days": 362,
-    "n_trades": 3676,
+    "p": 0.59,
+    "close": 0.594,
+    "prev": 0.5523,
+    "change": -0.004,
+    "bid": 0.57,
+    "ask": 0.61,
+    "n_traded_days": 363,
+    "n_trades": 3753,
     "w52_high": 0.7755,
     "w52_low": 0.46
   },
-  "rho": 0.0447,
-  "rho_se": 0.0298,
-  "rho_lo": -0.0029,
-  "rho_hi": 0.0948,
-  "rho_n": 559,
-  "rho_n_eff": 1121.6,
+  "rho": 0.0458,
+  "rho_se": 0.0301,
+  "rho_lo": -0.0035,
+  "rho_hi": 0.0962,
+  "rho_n": 560,
+  "rho_n_eff": 1097.5,
   "rho_boot": {
     "B": 2000,
     "L": 10,
     "seed": 20280101
   },
-  "dp_both_per_rho": 0.1111,
+  "dp_both_per_rho": 0.113,
   "outcomes": {
     "both": {
-      "p": 0.45295,
-      "lo": 0.428973,
-      "hi": 0.477205,
-      "close": 0.437256,
-      "prev": 0.423794,
-      "change": 0.015695,
-      "indep": 0.448
+      "p": 0.471253,
+      "lo": 0.447048,
+      "hi": 0.495559,
+      "close": 0.474432,
+      "prev": 0.437256,
+      "change": -0.003179,
+      "indep": 0.4661
     },
     "a_only": {
-      "p": 0.34705,
-      "lo": 0.323283,
-      "hi": 0.370617,
-      "close": 0.345017,
-      "prev": 0.351206,
-      "change": 0.002033,
-      "indep": 0.352
+      "p": 0.318747,
+      "lo": 0.295245,
+      "hi": 0.342241,
+      "close": 0.315568,
+      "prev": 0.345017,
+      "change": 0.003179,
+      "indep": 0.3239
     },
     "b_only": {
-      "p": 0.10705,
-      "lo": 0.094879,
-      "hi": 0.119222,
-      "close": 0.115031,
-      "prev": 0.116206,
-      "change": -0.007982,
-      "indep": 0.112
+      "p": 0.118747,
+      "lo": 0.106033,
+      "hi": 0.131542,
+      "close": 0.119609,
+      "prev": 0.115031,
+      "change": -0.000863,
+      "indep": 0.1239
     },
     "neither": {
-      "p": 0.09295,
-      "lo": 0.081588,
-      "hi": 0.105039,
-      "close": 0.102696,
-      "prev": 0.108794,
-      "change": -0.009746,
-      "indep": 0.088
+      "p": 0.091253,
+      "lo": 0.079569,
+      "hi": 0.103571,
+      "close": 0.090391,
+      "prev": 0.102696,
+      "change": 0.000863,
+      "indep": 0.0861
     }
   },
   "frechet": {
-    "both_lo": 0.36,
-    "both_hi": 0.56
+    "both_lo": 0.38,
+    "both_hi": 0.59
   },
   "cond": {
-    "b_given_a": 0.5662,
-    "b_given_not_a": 0.5352,
-    "a_given_b": 0.8088,
-    "a_given_not_b": 0.7887
+    "b_given_a": 0.5965,
+    "b_given_not_a": 0.5655,
+    "a_given_b": 0.7987,
+    "a_given_not_b": 0.7774
   },
-  "mi_bits": 0.00045,
-  "yule_q": 0.0313,
+  "mi_bits": 0.00048,
+  "yule_q": 0.0319,
   "field": {
     "n_pairs": 231,
     "n_members": 22,
-    "mean": 0.0295,
-    "median": 0.0256,
-    "lo": 0.0173,
+    "mean": 0.0296,
+    "median": 0.0235,
+    "lo": 0.0177,
     "hi": 0.0408,
-    "q10": -0.0438,
+    "q10": -0.0437,
     "q90": 0.1121,
-    "min": -0.2065,
+    "min": -0.2055,
     "max": 0.3108,
-    "pair_rho": 0.0447,
+    "pair_rho": 0.0458,
     "pair_in_field": true,
-    "pair_pct_rank": 64.1
+    "pair_pct_rank": 63.2
   },
   "robustness": [
     {
       "label": "headline \u00b7 daily probit innovations, full joint history",
-      "rho": 0.0447,
-      "p_both": 0.453
+      "rho": 0.0458,
+      "p_both": 0.4713
     },
     {
       "label": "long-run Newey\u2013West, 5-day bandwidth (bounce-robust)",
-      "rho": 0.0504,
-      "p_both": 0.4536
+      "rho": 0.0532,
+      "p_both": 0.4721
     },
     {
       "label": "long-run Newey\u2013West, 10-day bandwidth (bounce-robust)",
-      "rho": 0.0345,
-      "p_both": 0.4518
+      "rho": 0.0285,
+      "p_both": 0.4693
     },
     {
       "label": "both-traded days only (synchronized prints)",
-      "rho": 0.0689,
-      "p_both": 0.4556
+      "rho": 0.0704,
+      "p_both": 0.474
     },
     {
       "label": "price scale (\u00a2) instead of probit scale",
-      "rho": 0.0452,
-      "p_both": 0.453
+      "rho": 0.0465,
+      "p_both": 0.4713
     },
     {
       "label": "5-day innovations, overlapping",
-      "rho": 0.0801,
-      "p_both": 0.4569
+      "rho": 0.0777,
+      "p_both": 0.4749
     },
     {
       "label": "21-day innovations, overlapping",
-      "rho": -0.1392,
-      "p_both": 0.4328
+      "rho": -0.1386,
+      "p_both": 0.4508
     },
     {
       "label": "trailing 180 days",
-      "rho": 0.023,
-      "p_both": 0.4505
+      "rho": 0.0274,
+      "p_both": 0.4692
     },
     {
       "label": "field mean \u00b7 every live contract in the event",
-      "rho": 0.0294,
-      "p_both": 0.4513
+      "rho": 0.0295,
+      "p_both": 0.4694
     },
     {
       "label": "pair \u2219 field blend (50/50)",
-      "rho": 0.0371,
-      "p_both": 0.4521
+      "rho": 0.0377,
+      "p_both": 0.4703
     }
   ],
   "w52": {
