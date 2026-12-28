@@ -1,103 +1,103 @@
 {
-  "last_date": "2026-12-26",
-  "prev_date": "2026-12-25",
-  "n_days": 595,
+  "last_date": "2026-12-27",
+  "prev_date": "2026-12-26",
+  "n_days": 596,
   "n_dem_overlap": 29,
   "n_rep_overlap": 25,
-  "H_2party": 0.96,
-  "H_2party_prev": 0.959,
-  "H_2party_change": 0.001,
-  "H_2party_change_pct": 0.08,
-  "H_total": 4.575,
-  "H_bloc": 1.122,
-  "H_within": 3.452,
-  "H_c_dem": 3.747,
-  "H_c_rep": 3.248,
-  "party_share_pct": 24.5,
-  "dem_share_2p": 61.7,
-  "rep_share_2p": 38.3,
-  "p_other_pct": 2.9,
-  "elect_kl_comb": 0.049,
-  "elect_kl_dem": 0.0209,
-  "elect_kl_rep": 0.0942,
-  "elect_kl_comb_prev": 0.0472,
+  "H_2party": 0.959,
+  "H_2party_prev": 0.96,
+  "H_2party_change": -0.001,
+  "H_2party_change_pct": -0.11,
+  "H_total": 4.571,
+  "H_bloc": 1.125,
+  "H_within": 3.446,
+  "H_c_dem": 3.745,
+  "H_c_rep": 3.24,
+  "party_share_pct": 24.6,
+  "dem_share_2p": 61.9,
+  "rep_share_2p": 38.1,
+  "p_other_pct": 3.0,
+  "elect_kl_comb": 0.0451,
+  "elect_kl_dem": 0.0191,
+  "elect_kl_rep": 0.0873,
+  "elect_kl_comb_prev": 0.049,
   "w52_h2_high": 1.0,
   "w52_h2_low": 0.927,
   "w52_elect_high": 0.5014,
   "w52_elect_low": 0.015,
-  "D28VIX_T30": 2.71,
-  "R28VIX_T30": 2.75,
-  "G28VIX_T30": 2.8,
+  "D28VIX_T30": 2.54,
+  "R28VIX_T30": 2.62,
+  "G28VIX_T30": 2.73,
   "top_electability": [
     {
       "party": "Dem",
       "candidate": "Jon Ossoff",
-      "p_primary": 24.06,
+      "p_primary": 24.09,
       "p_general": 15.5,
-      "p_win_given_nom": 64.4
+      "p_win_given_nom": 64.3
     },
     {
       "party": "Dem",
       "candidate": "Gavin Newsom",
-      "p_primary": 12.17,
-      "p_general": 8.35,
-      "p_win_given_nom": 68.6
+      "p_primary": 11.21,
+      "p_general": 8.3,
+      "p_win_given_nom": 74.1
     },
     {
       "party": "Dem",
       "candidate": "Pete Buttigieg",
-      "p_primary": 7.35,
-      "p_general": 4.7,
-      "p_win_given_nom": 63.9
+      "p_primary": 7.27,
+      "p_general": 4.8,
+      "p_win_given_nom": 66.0
     },
     {
       "party": "Dem",
       "candidate": "Kamala Harris",
-      "p_primary": 5.69,
-      "p_general": 3.6,
-      "p_win_given_nom": 63.3
+      "p_primary": 5.75,
+      "p_general": 3.95,
+      "p_win_given_nom": 68.7
     },
     {
       "party": "Dem",
-      "candidate": "Josh Shapiro",
-      "p_primary": 5.2,
-      "p_general": 3.2,
-      "p_win_given_nom": 61.5
+      "candidate": "Abdul El-Sayed",
+      "p_primary": 5.22,
+      "p_general": 4.0,
+      "p_win_given_nom": 76.7
     },
     {
       "party": "Rep",
       "candidate": "J.D. Vance",
-      "p_primary": 31.64,
-      "p_general": 8.4,
-      "p_win_given_nom": 26.5
+      "p_primary": 31.57,
+      "p_general": 8.45,
+      "p_win_given_nom": 26.8
     },
     {
       "party": "Rep",
       "candidate": "Marco Rubio",
-      "p_primary": 19.74,
+      "p_primary": 19.68,
       "p_general": 9.5,
-      "p_win_given_nom": 48.1
+      "p_win_given_nom": 48.3
     },
     {
       "party": "Rep",
       "candidate": "Ron DeSantis",
-      "p_primary": 10.92,
-      "p_general": 4.65,
-      "p_win_given_nom": 42.6
+      "p_primary": 10.88,
+      "p_general": 4.7,
+      "p_win_given_nom": 43.2
     },
     {
       "party": "Rep",
       "candidate": "John McEntee",
-      "p_primary": 7.87,
-      "p_general": 4.64,
-      "p_win_given_nom": 58.9
+      "p_primary": 8.27,
+      "p_general": 4.6,
+      "p_win_given_nom": 55.7
     },
     {
       "party": "Rep",
       "candidate": "Thomas Massie",
-      "p_primary": 3.51,
-      "p_general": 2.7,
-      "p_win_given_nom": 76.8
+      "p_primary": 3.49,
+      "p_general": 2.5,
+      "p_win_given_nom": 71.6
     }
   ]
 }
