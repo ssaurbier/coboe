@@ -4,118 +4,118 @@
   "rule": "If {candidate} announces a presidential campaign to contest the presidential nomination of the Republican party for the 2028 U.S. presidential election after Issuance and before Jan 1, 2028 (ET), then the market resolves to Yes.",
   "close_time": "2028-01-01T15:00:00Z",
   "resolution_date": "2028-01-01",
-  "days_to_deadline": 370,
-  "last_date": "2026-12-27",
-  "prev_date": "2026-12-26",
+  "days_to_deadline": 369,
+  "last_date": "2026-12-28",
+  "prev_date": "2026-12-27",
   "first_date": "2025-06-11",
-  "has_live_intraday": true,
-  "live_date": "2026-12-28",
-  "last_tick": "2026-12-28 16:56:58.065874-05:00",
-  "n_days": 565,
-  "n_joint_days": 564,
-  "n_both_traded": 216,
+  "has_live_intraday": false,
+  "live_date": null,
+  "last_tick": "2026-12-29 14:21:44.070588-05:00",
+  "n_days": 566,
+  "n_joint_days": 565,
+  "n_both_traded": 217,
   "conf": 0.9,
   "a": {
     "ticker": "KX2028RRUN-28-JVAN",
     "name": "J.D. Vance",
-    "p": 0.795,
-    "close": 0.78,
+    "p": 0.785,
+    "close": 0.785,
     "prev": 0.78,
-    "change": 0.015,
-    "bid": 0.79,
-    "ask": 0.8,
-    "n_traded_days": 265,
-    "n_trades": 2057,
+    "change": 0.005,
+    "bid": 0.78,
+    "ask": 0.79,
+    "n_traded_days": 266,
+    "n_trades": 2079,
     "w52_high": 0.89,
     "w52_low": 0.7
   },
   "b": {
     "ticker": "KX2028RRUN-28-MRUB",
     "name": "Marco Rubio",
-    "p": 0.56,
-    "close": 0.5698,
-    "prev": 0.555,
-    "change": -0.0098,
-    "bid": 0.55,
-    "ask": 0.57,
-    "n_traded_days": 367,
-    "n_trades": 3979,
+    "p": 0.57,
+    "close": 0.57,
+    "prev": 0.5698,
+    "change": 0.0002,
+    "bid": 0.565,
+    "ask": 0.575,
+    "n_traded_days": 368,
+    "n_trades": 4093,
     "w52_high": 0.7755,
     "w52_low": 0.46
   },
   "rho": 0.0462,
-  "rho_se": 0.0298,
-  "rho_lo": -0.0014,
-  "rho_hi": 0.0962,
-  "rho_n": 564,
-  "rho_n_eff": 1120.3,
+  "rho_se": 0.0303,
+  "rho_lo": -0.0022,
+  "rho_hi": 0.0978,
+  "rho_n": 565,
+  "rho_n_eff": 1087.5,
   "rho_boot": {
     "B": 2000,
     "L": 10,
     "seed": 20280101
   },
-  "dp_both_per_rho": 0.1127,
+  "dp_both_per_rho": 0.1156,
   "outcomes": {
     "both": {
-      "p": 0.450393,
-      "lo": 0.43434,
-      "hi": 0.466659,
-      "close": 0.44985,
-      "prev": 0.438322,
-      "change": 0.000543,
-      "indep": 0.4452
+      "p": 0.45277,
+      "lo": 0.440444,
+      "hi": 0.465384,
+      "close": 0.452772,
+      "prev": 0.44985,
+      "change": 0.00292,
+      "indep": 0.44745
     },
     "a_only": {
-      "p": 0.344607,
-      "lo": 0.328729,
-      "hi": 0.360155,
-      "close": 0.33015,
-      "prev": 0.341678,
-      "change": 0.014457,
-      "indep": 0.3498
+      "p": 0.33223,
+      "lo": 0.320064,
+      "hi": 0.3439,
+      "close": 0.332228,
+      "prev": 0.33015,
+      "change": 0.00208,
+      "indep": 0.33755
     },
     "b_only": {
-      "p": 0.109607,
-      "lo": 0.099281,
-      "hi": 0.119858,
-      "close": 0.119967,
-      "prev": 0.116678,
-      "change": -0.01036,
-      "indep": 0.1148
+      "p": 0.11723,
+      "lo": 0.107477,
+      "hi": 0.126755,
+      "close": 0.117228,
+      "prev": 0.119967,
+      "change": -0.002737,
+      "indep": 0.12255
     },
     "neither": {
-      "p": 0.095393,
-      "lo": 0.085846,
-      "hi": 0.105533,
-      "close": 0.100033,
-      "prev": 0.103322,
-      "change": -0.00464,
-      "indep": 0.0902
+      "p": 0.09777,
+      "lo": 0.089002,
+      "hi": 0.107177,
+      "close": 0.097772,
+      "prev": 0.100033,
+      "change": -0.002263,
+      "indep": 0.09245
     }
   },
   "frechet": {
     "both_lo": 0.355,
-    "both_hi": 0.56
+    "both_hi": 0.57
   },
   "cond": {
-    "b_given_a": 0.5665,
-    "b_given_not_a": 0.5347,
-    "a_given_b": 0.8043,
-    "a_given_not_b": 0.7832
+    "b_given_a": 0.5768,
+    "b_given_not_a": 0.5453,
+    "a_given_b": 0.7943,
+    "a_given_not_b": 0.7726
   },
-  "mi_bits": 0.00048,
-  "yule_q": 0.0322,
+  "mi_bits": 0.00049,
+  "yule_q": 0.032,
   "field": {
     "n_pairs": 253,
     "n_members": 23,
-    "mean": 0.0279,
+    "mean": 0.028,
     "median": 0.0231,
-    "lo": 0.0159,
+    "lo": 0.0157,
     "hi": 0.0395,
-    "q10": -0.0484,
-    "q90": 0.11,
+    "q10": -0.0486,
+    "q90": 0.1141,
     "min": -0.2086,
-    "max": 0.2981,
+    "max": 0.2933,
     "pair_rho": 0.0462,
     "pair_in_field": true,
     "pair_pct_rank": 64.4
@@ -124,59 +124,59 @@
     {
       "label": "headline \u00b7 daily probit innovations, full joint history",
       "rho": 0.0462,
-      "p_both": 0.4504
+      "p_both": 0.4528
     },
     {
       "label": "long-run Newey\u2013West, 5-day bandwidth (bounce-robust)",
       "rho": 0.0528,
-      "p_both": 0.4511
+      "p_both": 0.4535
     },
     {
       "label": "long-run Newey\u2013West, 10-day bandwidth (bounce-robust)",
-      "rho": 0.0342,
-      "p_both": 0.449
+      "rho": 0.0333,
+      "p_both": 0.4513
     },
     {
       "label": "both-traded days only (synchronized prints)",
       "rho": 0.071,
-      "p_both": 0.4532
+      "p_both": 0.4556
     },
     {
       "label": "price scale (\u00a2) instead of probit scale",
       "rho": 0.0471,
-      "p_both": 0.4505
+      "p_both": 0.4529
     },
     {
       "label": "5-day innovations, overlapping",
-      "rho": 0.0779,
-      "p_both": 0.454
+      "rho": 0.078,
+      "p_both": 0.4565
     },
     {
       "label": "21-day innovations, overlapping",
-      "rho": -0.132,
-      "p_both": 0.4305
+      "rho": -0.1314,
+      "p_both": 0.4325
     },
     {
       "label": "trailing 180 days",
-      "rho": 0.0293,
-      "p_both": 0.4485
+      "rho": 0.0256,
+      "p_both": 0.4504
     },
     {
       "label": "field mean \u00b7 every live contract in the event",
-      "rho": 0.0278,
-      "p_both": 0.4483
+      "rho": 0.028,
+      "p_both": 0.4507
     },
     {
       "label": "pair \u2219 field blend (50/50)",
-      "rho": 0.037,
-      "p_both": 0.4494
+      "rho": 0.0371,
+      "p_both": 0.4517
     }
   ],
   "w52": {
     "both_high": 0.6392,
     "both_low": 0.3854,
     "both_high_date": "2026-12-12",
-    "both_low_date": "2025-12-28"
+    "both_low_date": "2025-12-30"
   },
   "all_time": {
     "both_high": 0.6392,
