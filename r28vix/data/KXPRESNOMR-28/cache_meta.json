@@ -1,7 +1,8 @@
 {
-  "n_trades_total": 213405,
+  "n_trades_total": 214684,
   "candidates_seen": [
     "Anna Paulina Luna",
+    "Anthony Scaramucci",
     "Ben Shapiro",
     "Brandon Gill",
     "Brian Kemp",
@@ -74,6 +75,7 @@
   ],
   "traded_tickers": [
     "KXPRESNOMR-28-ALUN",
+    "KXPRESNOMR-28-ASCA",
     "KXPRESNOMR-28-BD",
     "KXPRESNOMR-28-BGIL",
     "KXPRESNOMR-28-BK",
